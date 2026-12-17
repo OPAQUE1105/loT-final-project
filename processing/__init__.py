@@ -15,11 +15,14 @@ from .storage import (
     ReadingStore,
     StorageError,
 )
+from .forecast import METHOD_LABELS, forecast_temperature
+from .correlation import analyze_correlation, pearson_correlation
 
 __all__ = [
     "DEFAULT_DB_PATH",
     "DEFAULT_TOPICS",
     "MQTTReceiver",
+    "METHOD_LABELS",
     "MessageError",
     "ReceiverError",
     "Reading",
@@ -27,5 +30,8 @@ __all__ = [
     "SENSOR_TYPES",
     "StorageError",
     "UNITS",
+    "analyze_correlation",
+    "forecast_temperature",
     "parse_message",
+    "pearson_correlation",
 ]

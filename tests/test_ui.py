@@ -1,0 +1,89 @@
+"""无需启动 GUI 或 Broker 的 B 模块测试。"""
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from matplotlib.figure import Figure
+
+from processing import ReadingStore
+from processor import date_range, query
+from subscriber import Subscriber
+from tests.helpers import temporary_directory
+from ui.charts import render
+
+
+class SubscriptionTests(unittest.TestCase):
+    def setUp(self):
+        factory = patch("subscriber.mqtt.Client")
+        client = factory.start().return_value
+        self.addCleanup(factory.stop)
+        client.subscribe.side_effect = [(0, 1), (0, 2), (0, 3)]
+        client.unsubscribe.return_value = (0, 4)
+        self.sub = Subscriber("iot/temperature", "localhost", 1883, "", "", Mock(), Mock(), Mock())
+        self.ok = SimpleNamespace(is_failure=False)
+        self.sub.connected(client, None, None, self.ok, None)
+
+    def test_switch_and_reconnect(self):
+        sub = self.sub
+        sub.switch("iot/humidity")
+        sub.client.unsubscribe.assert_called_once_with("iot/temperature")
+        sub.status.reset_mock()
+        sub.subscribed(None, None, 1, [self.ok], None)
+        sub.status.assert_not_called()
+        sub.subscribed(None, None, 2, [self.ok], None)
+        sub.status.assert_called_once_with("connected", "已订阅 iot/humidity")
+        sub.disconnected(None, None, None, None, None)
+        sub.switch("iot/pressure")
+        sub.connected(None, None, None, self.ok, None)
+        sub.client.subscribe.assert_called_with("iot/pressure", qos=1)
+
+    def test_filter_and_recover_after_bad_message(self):
+        sub = self.sub
+        sub.switch("iot/humidity")
+        payload = b'{"2014-02-13T06:20:00":"93"}'
+        for topic, body in [("iot/temperature", payload), ("iot/humidity", b"?"),
+                            ("iot/humidity", payload)]:
+            sub.message(None, None, SimpleNamespace(topic=topic, payload=body))
+        sub.error.assert_called_once()
+        sub.reading.assert_called_once()
+        self.assertEqual(sub.reading.call_args.args[0].unit, "%RH")
+
+
+class AnalysisTests(unittest.TestCase):
+    def setUp(self):
+        temp = temporary_directory()
+        self.addCleanup(temp.cleanup)
+        self.db = ReadingStore(Path(temp.name) / "test.db")
+        self.ax = Figure().subplots()
+        self.bounds = date_range("2014-02-13", "2014-02-14")
+
+    def draw(self, mode):
+        result = query(self.db, mode, "temperature", *self.bounds)
+        return render(self.ax, mode, "temperature", result)
+
+    def test_range(self):
+        self.assertEqual(self.bounds, ("2014-02-13T00:00:00", "2014-02-15T00:00:00"))
+        for bad in ("2014-02-30", "2014-02-12", ""):
+            with self.assertRaises(ValueError):
+                date_range("2014-02-13", bad)
+
+    def test_charts(self):
+        for day, temp, humidity in [(13, 3, 93), (14, 6, 87), (15, 8, 85)]:
+            time = f"2014-02-{day}T06:20:00"
+            self.db.save(time, "temperature", temp)
+            self.db.save(time, "humidity", humidity)
+        self.assertIn("2 条", self.draw("history"))
+        self.assertEqual(list(self.ax.lines[0].get_ydata()), [3, 6])
+        self.assertIn("MAE 3.000", self.draw("forecast"))
+        self.assertEqual(len(self.ax.lines), 2)
+        self.assertIn("负相关", self.draw("correlation"))
+        self.assertEqual(len(self.ax.collections[0].get_offsets()), 2)
+
+    def test_empty_and_insufficient(self):
+        self.assertIn("暂无数据", self.draw("history"))
+        self.db.save(self.bounds[0], "temperature", 3)
+        self.draw("history")
+        self.assertTrue(self.ax.has_data())
+        self.assertIn("不足", self.draw("forecast"))
+        self.assertFalse(self.ax.has_data())

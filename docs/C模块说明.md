@@ -12,7 +12,7 @@
 | [`processing/storage.py`](../processing/storage.py) | SQLite 建表、按「类型＋测量时间」去重、历史与最新读数查询 |
 | [`processing/forecast.py`](../processing/forecast.py) | 温度预测、真实值与预测值对齐、MAE 与有效点数 |
 | [`processing/correlation.py`](../processing/correlation.py) | 同一测量时间的温湿度配对、样本数、Pearson 相关系数 |
-| [`tests/`](../tests) | 56 项标准库 `unittest` 测试；MQTT 测试使用替身客户端，不需要实际 Broker |
+| [`tests/`](../tests) | 61 项默认标准库 `unittest` 测试，另有 1 项可选的真实 Mosquitto 整合测试（默认跳过）；默认 MQTT 测试使用替身客户端，不需要实际 Broker |
 
 ## 2. 运行与测试
 
@@ -27,6 +27,15 @@ $python = ".\.venv\Scripts\python.exe"
 ```
 
 `processing.receiver` 还支持 `--host`（默认 `127.0.0.1`）、`--port`（默认 `1883`）、`--username`、`--password`。接收端只保存**实际通过 MQTT 收到的消息**，不会自己读取 `data/` 的历史文件；演示历史查询前，需要先让 A 的发布端回放数据。
+
+另有可选的 **真实 Mosquitto 整合测试**（默认跳过；需要先启动测试用 Broker）：
+
+```powershell
+$env:IOT_TEST_MQTT = "1"
+& $python -X utf8 -m unittest tests.test_mosquitto_integration -v
+```
+
+该测试会调用 A 的 `publisher.py --cli --mode sample` 回放三条样例，检查 C 的 `MQTTReceiver` 实际收到、入库、去重以及重新打开 `ReadingStore` 后仍可查询。请只对测试 Broker 和测试数据库执行。
 
 默认数据库是 `runtime/readings.db`。`ReadingStore()` 会创建可写的父目录；也可以给构造函数传入自定义数据库路径，例如 `ReadingStore(Path("D:/iot/readings.db"))`。`requirements.txt` 中的 `paho-mqtt` 需为 2.x，本项目在 2.2.0 上测试。
 
@@ -159,6 +168,17 @@ result = analyze_correlation(
 
 上表的 MAE 是基线方法的实际结果，不是拟合后挑选的数值；教师未给出具体误差门槛，后续如需改进应保留同一数据切分并如实记录新结果。Pearson 只说明线性相关，不能单独证明因果关系。
 
+### 6.1 真实 Mosquitto 联调（2026-12-21/22，Windows）
+
+本机使用官方 Mosquitto 2.0.22 Windows x64 安装包（从 `mosquitto.org/files/binary/win64/` 下载，使用 7-Zip 解压到临时工具目录，仅监听 `127.0.0.1:1883`，匿名访问，无持久化）。实际执行：
+
+- `publisher.py --cli --mode sample` → C 的 `MQTTReceiver`：真实收到三条样例（温度 3.0 ℃、湿度 93 %RH、气压 989 hPa），写入 SQLite；重复回放后仍是三条唯一记录，重新打开 `ReadingStore` 仍可查询。**整合测试 `tests.test_mosquitto_integration` 通过。**
+- `publisher.py --cli --mode all --interval 0.005`（约 380 秒）→ 同一个 C 接收器：**收到 24,617 条、0 错误**，SQLite 为温度 8,207、湿度 8,207、气压 8,203，与源文件一致。
+- 用真实 Tk 窗口启动 B 的 `SubscriberWindow` 和 `ProcessorWindow`，连接同一个 Broker：订阅端切换温度／湿度／气压后只显示当前主题；处理端收到三类读数；历史图显示三类点数 8,207／8,207／8,203；预测图显示 989 个有效点、MAE 2.315 ℃、缺少参考值 10 点；关联图显示 999 对、r = -0.6609。单条样例的预测显示「有效比较点不足」、关联显示「有效配对样本不足」；无效日期显示格式提示。
+- **已知限制：** 使用 `--interval 0` 全速回放全部 24,617 条时，本次 C 接收器只收到 1,472 条；改用 `--interval 0.005` 后可完整收到。默认间隔 0.5 秒可正常完整接收。高速回放时可能丢消息，未把全速回放列为通过项；正式演示应使用默认间隔或经验证的速度。
+
+上述验证仅限**同一台 Windows 电脑上的真实 Mosquitto**；尚未在另一台电脑验证，也不等于 B 或 A 的个人验收已签字。
+
 ## 7. 验收对照与待联调项
 
 已由单元测试或上述数据验证覆盖：
@@ -169,10 +189,13 @@ result = analyze_correlation(
 - [x] 关闭并重新打开 `ReadingStore` 后仍能查到之前的数据。
 - [x] 预测有同一时间轴上的真实值、预测值、有效点数和 MAE；缺失参考值有记录。
 - [x] 关联分析有配对数据、样本数、跳过的时刻与 Pearson 系数；样本不足时有明确状态。
-- [x] 56 项单元测试通过。
+- [x] 61 项默认单元测试通过；设置 `IOT_TEST_MQTT=1` 后，可选的真实 Mosquitto 整合测试也通过。
+- [x] 真实 Mosquitto 同机：A 发布端回放、C 接收器入库、去重与重新打开查询；C 可选整合测试通过。
+- [x] 真实 Mosquitto 同机：B 订阅端主题切换、处理端三类历史图、预测图与关联图的实际结果与上面数字一致。
 
 **尚未验证，不能勾选：**
 
-- [ ] 在本机真实 Mosquitto 上用 A 的发布端回放，再经 C 的 `MQTTReceiver` 收到三类消息并入库。本机没有 Mosquitto，接收器目前用替身客户端做单元测试。
-- [ ] 与 B 的 `subscriber.py`、`processor.py` 界面实际整合，包括回调跨线程更新、按钮启停与图表显示。
 - [ ] 换机打包与多人同时订阅的现场验收。
+- [ ] 真正断网后重连、跨电脑的 Broker 连接、现场演示彩排。
+
+Windows 打包的本地验证结果见 [部署与演示](部署与演示.md) 的「三程序 Windows 打包与本机验证」；另一台 Windows 电脑的换机验证仍待完成。

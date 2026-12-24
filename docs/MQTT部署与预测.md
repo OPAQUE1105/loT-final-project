@@ -36,7 +36,7 @@ New-NetFirewallRule -DisplayName "IoT Weather MQTT" -Direction Inbound -Protocol
 1. 订阅机启动 `python subscriber.py`，选择温度并连接。处理机启动 `python processor.py`，连接并等待订阅成功。
 2. 发布机启动 `python publisher.py`，连接相同代理，选择三条样例回放。订阅端应收到 3 ℃，处理端同时显示 3 ℃、93 %RH、989 hPa。切换主题再次发送，验证筛选和去重。
 3. 发布完整数据后，在处理端选择温度预测，查询 2014-02-13 至 2014-06-08。关闭再打开处理端，确认本机 SQLite 历史仍在。
-4. 网页可在各客户端分别启动 `python web_server.py --open`。设置中明确选择“外部 MQTT Broker”，每次刷新后重新输入密码。自动模式可能回退到进程内总线，无法用于跨机验收。Web 服务保持本机监听。
+4. 网页可在各客户端分别启动 `python web_server.py --open`。设置中明确选择“外部 MQTT Broker”，连接本机 127.0.0.1:1883 时用户名、密码都留空即可自动读取项目账号。其他主机需手动填写，刷新后需重新输入密码。自动模式可能回退到进程内总线，无法用于跨机验收。Web 服务保持本机监听。
 
 ## 3. 复算预测效果
 

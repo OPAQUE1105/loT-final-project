@@ -352,7 +352,7 @@
               </div>
               <div class="pub-field">
                 <label for="pub-password">密码（可选）</label>
-                <input class="pub-input" id="pub-password" type="password" autocomplete="off">
+                <input class="pub-input" id="pub-password" type="password" placeholder="本机 127.0.0.1:1883 留空自动认证" autocomplete="off">
               </div>
             </div>
             <div class="obs-modal-hint" id="pub-settings-hint" hidden></div>
@@ -833,7 +833,7 @@
               </div>
               <div class="sub-field">
                 <label for="sub-password">密码（可选）</label>
-                <input class="sub-input" id="sub-password" type="password" autocomplete="off">
+                <input class="sub-input" id="sub-password" type="password" placeholder="本机 127.0.0.1:1883 留空自动认证" autocomplete="off">
               </div>
             </div>
             <div class="obs-modal-error" id="sub-settings-error" hidden></div>

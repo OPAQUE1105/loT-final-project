@@ -1,8 +1,256 @@
-# 物联网期末项目 · 三人分工与验收
+# 物联网气象数据发布、订阅与分析系统
 
-[MQTT 服务器部署、多机连接与温度预测评估](docs/MQTT部署与预测.md)
+发布端从文件回放温度、湿度和气压，Mosquitto 按主题转发。订阅端实时显示所选主题，数据处理端独立订阅三个主题，写入 SQLite 并绘制历史曲线、预测对比图和温湿度散点图。
 
-项目名称为**某区域温度／湿度／气压数据发布订阅及分析处理系统**。老师提供了三份历史数据文件。发布端逐条回放读数，MQTT Broker 按主题转发，订阅端实时显示，数据处理端独立接收、保存数据并展示分析结果。
+[日常启动](#日常启动) · [首次安装与部署](#首次安装与部署) · [连接与账号](#连接与账号) · [局域网多机](#局域网多机) · [启动参数](#启动参数) · [数据与分析](#数据与分析) · [测试与停机](#测试与停机) · [故障排查](#故障排查) · [原始分工与验收](#原始分工与验收)
+
+## 日常启动
+
+适用于已部署本项目 Docker 容器的 Windows 电脑。新电脑先完成[首次安装与部署](#首次安装与部署)。下文命令使用 PowerShell，每个终端都从项目根目录运行，使用安装了依赖的同一个 Python 环境。
+
+### 1. 启动代理和网页
+
+先打开 Docker Desktop，等引擎就绪。将路径替换为实际项目目录。若容器已在运行，可跳过 `docker start`。
+
+```powershell
+Set-Location 'E:\resource\code\loT-final-project'
+docker start iot-weather-broker-1
+docker ps --filter name=iot-weather-broker-1
+python web_server.py --open
+```
+
+看到容器状态为 `Up`，网页在浏览器打开。保持终端运行。**只启动一个 Web 服务**，下面三个页面共用同一进程。
+
+| 页面 | 默认地址 |
+| --- | --- |
+| 发布和订阅总览 | [打开首页](http://127.0.0.1:8765/) |
+| 发布端 | [打开发布端](http://127.0.0.1:8765/publisher) |
+| 订阅端 | [打开订阅端](http://127.0.0.1:8765/subscriber) |
+
+### 2. 启动数据处理窗口
+
+另开一个终端。数据分析使用桌面窗口，网页只提供发布和订阅。
+
+```powershell
+Set-Location 'E:\resource\code\loT-final-project'
+python processor.py --connect
+```
+
+### 3. 先订阅，再回放
+
+1. 网页发布端和订阅端都选 **外部 MQTT Broker**，地址填 `127.0.0.1`，端口填 `1883`。在部署代理的项目目录运行时，用户名和密码都留空，保存设置。之前填过错误账号时先清空。
+2. 在订阅端选择温度并连接，等页面显示已订阅 `iot/temperature`。确认数据处理窗口也已连接并订阅三个主题。
+3. 发布端选择「联调样例（三条）」，点击「开始回放」。发布端应发送 3 条，温度订阅端应收到 1 条，处理端应显示 **3 ℃、93 %RH、989 hPa**。回放结束后发布端主动断开，两个接收端继续监听。
+4. 需要分析曲线时再回放「完整数据」。默认每条间隔 0.5 秒，整批约需 3 小时 25 分钟以上。快速导入可在第三个终端执行下方命令，期间不要再从网页重复启动回放。
+
+```powershell
+python publisher.py --cli --mode all --interval 0.005
+```
+
+如果只想使用桌面版，分别在三个终端运行以下命令，先连接订阅端和数据处理端。此时无需启动 Web 服务。
+
+```powershell
+python subscriber.py
+python processor.py --connect
+python publisher.py
+```
+
+## 首次安装与部署
+
+### Python 环境
+
+所有运行 Python 客户端的电脑都需要 Python 3.10 或更高版本。桌面端需要 Tcl/Tk。代理主机使用 Docker Desktop 的 Linux 容器和 Docker Compose，纯客户端无需 Docker。项目依赖见 [requirements.txt](requirements.txt)，包含 Paho MQTT、pandas 和 Matplotlib。SQLite 随 Python 提供。
+
+在包含 `publisher.py`、`broker/` 和 `compose.yaml` 的项目目录运行。若已有可用环境，可以略过虚拟环境创建和激活步骤。
+
+```powershell
+python --version
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -c "import tkinter, sqlite3, paho.mqtt.client, pandas, matplotlib; print('OK')"
+```
+
+新开终端后重新运行 `.\.venv\Scripts\Activate.ps1`。若 PowerShell 限制脚本执行，直接把命令中的 `python` 换成 `.\.venv\Scripts\python.exe` 即可。
+
+### 在一台电脑部署 Mosquitto
+
+```powershell
+docker version
+docker compose version
+Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias,IPAddress
+```
+
+选择代理主机实际使用的 Wi-Fi 或以太网 IPv4。下面的 `192.168.1.101` 只是示例，必须替换。即使只在本机演示，当前部署脚本也需要一个本机已分配的非回环 IPv4。不要填 `127.0.0.1`、`0.0.0.0`、VPN 或虚拟网卡地址。
+
+```powershell
+python broker/deploy.py 192.168.1.101
+docker ps --filter name=iot-weather-broker-1
+docker logs --tail 20 iot-weather-broker-1
+```
+
+首次运行会拉取镜像、生成随机账号密码、生成密码哈希并创建容器。日志出现 `mosquitto version 2.0.23 running` 后，回到[日常启动](#日常启动)。不需要再安装或启动另一个占用 1883 的 Mosquitto。
+
+| 配置位置 | 实际作用 |
+| --- | --- |
+| [compose.yaml](compose.yaml) | 项目名 `iot-weather`，镜像 `eclipse-mosquitto:2.0.23`，只映射 `127.0.0.1` 和 `LAN_IP` 的 TCP 1883，重启策略 `unless-stopped`，日志每份 5 MB、最多 3 份 |
+| [broker/deploy.py](broker/deploy.py) | 传入本机 IPv4，脚本为 Compose 设置 `LAN_IP`。再次执行会重建容器并短暂中断连接，保留已有账号。首次部署直接用此脚本 |
+| [broker/mosquitto.conf](broker/mosquitto.conf) | 监听 1883，禁止匿名，读取密码文件和主题权限表，连接日志写入容器标准输出 |
+| [broker/acl](broker/acl) | `publisher` 仅可写，`reader` 仅可读，权限限于下表中的三个主题 |
+| `runtime/broker/accounts.json` | 首次部署生成的本机明文密码，供项目自动认证。仅在本机查看，禁止提交、截图或分享整个文件 |
+| `runtime/broker/passwd` | 挂载给代理的密码哈希文件，由部署脚本生成 |
+| `runtime/readings.db` | 处理端第一次运行时创建的 SQLite 数据库，保存在处理端电脑上。`runtime/` 已被 Git 忽略 |
+
+## 连接与账号
+
+| 设置 | 同机运行 | 其他电脑连接 |
+| --- | --- | --- |
+| Broker 地址 | `127.0.0.1` | 代理电脑的局域网 IPv4 |
+| MQTT 端口 | `1883` | `1883` |
+| 发布端 | 两栏留空，自动使用 `publisher` | 填 `publisher` 和对应密码 |
+| 订阅端、数据处理端 | 两栏留空，自动使用 `reader` | 填 `reader` 和对应密码 |
+| Web 服务 | 浏览器访问 `http://127.0.0.1:8765/` | 在各自电脑启动 Web 服务，浏览器仍访问本机 8765，网页设置中填写远端 MQTT 地址 |
+
+**本机自动认证条件**见 [mqtt_auth.py](mqtt_auth.py)。目标必须恰好是 `127.0.0.1:1883`，本机项目目录中有账号文件，密码为空，用户名为空或与该端角色一致。改用 `localhost` 作为 MQTT 地址、其他 IP 或端口时需要手动提供账号。网页自动认证还要求请求来自本机，使用上面的本地网址。手填密码优先，错误密码不会被自动替换。
+
+只在代理电脑本地查看所需角色的密码，分别执行对应的一行。不要把输出贴到聊天或日志里。
+
+```powershell
+(Get-Content .\runtime\broker\accounts.json -Raw | ConvertFrom-Json).publisher
+(Get-Content .\runtime\broker\accounts.json -Raw | ConvertFrom-Json).reader
+```
+
+网页会记住连接地址、端口、通道和用户名，手动输入的密码在刷新后需重填。桌面端和命令行发布端可从 `MQTT_USERNAME`、`MQTT_PASSWORD` 读取初始凭据。切换角色时不要沿用另一个角色的环境变量。需要恢复本机自动认证时，在启动客户端的同一终端执行：
+
+```powershell
+Remove-Item Env:MQTT_USERNAME, Env:MQTT_PASSWORD -ErrorAction SilentlyContinue
+```
+
+| 网页通道 | 使用范围 |
+| --- | --- |
+| 外部 MQTT Broker（`mqtt`，默认） | 实际通过 MQTT 通信，适用于三端联调和跨机验收 |
+| 本机联调总线（`local`） | 仅同一个 Web 服务内的发布和订阅互通，桌面处理端收不到数据 |
+| 自动（`auto`） | TCP 探测失败时可能回退到本机总线。认证失败仍可能报错，正式演示请选择 `mqtt` |
+
+## 局域网多机
+
+示例中代理在 `192.168.1.101`，发布机在 `192.168.1.102`，订阅与处理机在 `192.168.1.103`。只在代理机部署容器。在其他电脑先执行：
+
+```powershell
+Test-NetConnection 192.168.1.101 -Port 1883
+```
+
+确认 `TcpTestSucceeded` 为 `True` 后，在各端「设置」填写代理 IP 和对应角色的密码。远程处理端先执行 `python processor.py`，完成设置后再点连接。Web 服务保持回环监听，不需要对外开放 8765。发布文件放在运行发布程序或 Web 服务的电脑上。
+
+- **网络限制**。1883 传输明文 MQTT，仅用于可信网络。不要将其转发到公网。校园网可能启用终端隔离，可使用可信热点或独立路由器。
+- **防火墙**。若专用网络阻止入站，在代理主机管理员 PowerShell 中按实际地址添加下方规则。只允许参与联调的客户端，不要关闭防火墙。
+- **更换网络**。代理 IP 改变后重新运行 `python broker/deploy.py 新IPv4`，同步更新各客户端和防火墙规则。旧地址不能继续使用。
+
+```powershell
+New-NetFirewallRule -DisplayName "IoT Weather MQTT" -Direction Inbound -Protocol TCP -LocalPort 1883 -LocalAddress 192.168.1.101 -RemoteAddress 192.168.1.102,192.168.1.103 -Profile Private -Action Allow
+```
+
+## 启动参数
+
+| 入口 | 参数与默认值 |
+| --- | --- |
+| `python web_server.py --open` | `--host 127.0.0.1` 和 `--port 8765` 控制 HTTP 监听，`--open` 自动打开浏览器。省略 `--open` 时手动访问终端打印的网址 |
+| `python publisher.py` | 默认桌面窗口。`--cli` 使用命令行，`--web` 启动默认网页并打开浏览器。自定义网页端口请直接运行 `web_server.py` |
+| 发布端 MQTT | `--host 127.0.0.1 --port 1883` 指定 MQTT 代理。远端命令行认证使用当前终端的 `MQTT_USERNAME` 和 `MQTT_PASSWORD` |
+| 发布端回放 | `--data-dir .\data` 指定数据目录，默认读取程序旁的 `data`。`--mode sample` 发三条，`temperature` 仅发一条温度，`all` 完整回放。`--interval 0.5` 单位为秒，设为 0 时不额外等待 |
+| `python subscriber.py` | 桌面单主题订阅，默认温度，可切换湿度和气压，连接参数在「设置」修改 |
+| `python processor.py` | 桌面分析窗口，默认手动连接。加 `--connect` 启动时尝试连接。查看本地历史无需在线 |
+| `python -m processing.receiver` | 无界面接收器，支持 `--host`、`--port`、`--db`、`--username`、`--password`。默认 `127.0.0.1:1883`、`runtime/readings.db`、空账号。该入口不自动读取本机密码，参数可能在进程列表中可见，日常使用建议启动处理窗口 |
+
+```powershell
+# 只发送一条温度
+python publisher.py --cli --mode temperature
+
+# 从指定目录发送三条样例
+python publisher.py --cli --data-dir .\data --mode sample --interval 0.5
+
+# 另选网页端口，浏览器改用 http://127.0.0.1:8766/
+python web_server.py --host 127.0.0.1 --port 8766 --open
+```
+
+## 数据与分析
+
+| 输入文件 | MQTT 主题 | 样例值 | 完整有效读数 |
+| --- | --- | ---: | ---: |
+| `data/temperature.txt` | `iot/temperature` | 3 ℃ | 8,207 |
+| `data/humidity.txt` | `iot/humidity` | 93 %RH | 8,207 |
+| `data/pressure.txt` | `iot/pressure` | 989 hPa | 8,203 |
+
+输入文件使用 UTF-8，每个非空行是一个 JSON 对象，键为无时区的 ISO 测量时间，值为数字字符串。完整回放按时间排序，跳过 49 条空值，共 24,617 条。发布端使用 QoS 1，每条消息包含一个读数。样例模式查找固定时间 `2014-02-13T06:20:00`，自定义文件没有该时间时请选择完整回放。
+
+```json
+{"2014-02-13T06:20:00":"3.0"}
+```
+
+处理端按传感器类型和时间戳去重。重复回放同一段数据时，接收计数可继续增加，数据库唯一记录数保持不变。可从项目根目录查看当前入库情况：
+
+```powershell
+python -c "from processing.storage import ReadingStore; s=ReadingStore(); print(s.count(), s.latest_by_type())"
+```
+
+在处理窗口选择日期，点击「查询 / 刷新」。日期按数据的测量时间筛选，结束日期包含当天。完整范围为 `2014-02-13` 至 `2014-06-08`，末两周为 `2014-05-26` 至 `2014-06-08`。建议先回放完整数据，再缩小查询范围，保留预测需要的早期参考值。
+
+- **历史数据**可切换三类传感器，查看曲线和极值。
+- **温度预测**默认提前 1 小时滚动预测，也可选择提前 24 小时加权预测或前日同期基线。比较同一提前量时优先对照后两种。图中显示真实值和预测值，摘要包含 MAE、RMSE、R² 和有效点数。
+- **温湿度关联**按相同测量时间配对，显示散点图和 Pearson 相关系数。
+- **复算回测**使用 `python evaluate_forecast.py`。脚本读取项目数据文件，在临时数据库上比较共同有效时间点，无需启动 MQTT，也不会写入日常数据库。详见[预测方法和回测结果](docs/MQTT部署与预测.md)。
+
+## 测试与停机
+
+```powershell
+# 默认测试使用临时数据库和临时 HTTP 端口，默认跳过真实 MQTT 集成测试
+python -X utf8 -m unittest discover -v
+
+# 在部署代理的电脑上运行含真实 MQTT 的测试
+python broker/verify.py
+
+# 通过代理机实际的局域网地址测试，替换示例 IP
+python broker/verify.py 192.168.1.101
+```
+
+`broker/verify.py` 读取本机账号并开启集成测试，会向真实主题发送两轮样例。在线客户端也会收到这些消息。测试脚本使用临时数据库，运行中的处理窗口仍会写入自己的数据库。通过本机 WLAN 地址测试不能代替另一台主机的现场验收。
+
+手动运行集成测试时，`IOT_TEST_MQTT=1` 启用该测试，`IOT_TEST_MQTT_HOST` 和 `IOT_TEST_MQTT_PORT` 默认为 `127.0.0.1` 和 `1883`。接收端使用 `IOT_TEST_READER`、`IOT_TEST_READER_PASSWORD`，发布端使用 `MQTT_USERNAME`、`MQTT_PASSWORD`。使用验证脚本时无需手动设置。
+
+停机时先停止回放，断开订阅并关闭桌面窗口，在 Web 服务终端按 `Ctrl+C`。关闭浏览器标签页不会停止后台服务。确认没有其他人使用代理后，可按需停止容器：
+
+```powershell
+docker stop iot-weather-broker-1
+```
+
+下次用 `docker start iot-weather-broker-1` 恢复。手动停止的容器需要手动启动。更新 Python 代码后需要重启相关进程，网页静态资源可用 `Ctrl+F5` 刷新。
+
+## 故障排查
+
+| 现象 | 检查与处理 |
+| --- | --- |
+| `No such container` 或 Docker 连接失败 | 打开 Docker Desktop，检查 `docker version` 和 `docker ps -a`。从未创建容器时执行首次部署 |
+| `Not authorized` 或 `not authorised` | 查看 `docker logs --tail 30 iot-weather-broker-1`。同机确认使用 `127.0.0.1:1883`、本地账号文件存在、两栏留空、无错误环境变量。跨机核对账号角色和密码。若已修改代码，检查旧服务是否仍在监听 |
+| 网页能打开但使用旧配置，或 8765 被占用 | 用下方命令查看监听 PID 和启动时间。只关闭确认属于旧项目的服务，优先在原终端按 `Ctrl+C`，再启动一个实例。无法关闭时改用 8766，浏览器也要切换地址 |
+| 页面有消息，处理端无数据 | 确认网页使用外部 MQTT，地址与处理端一致，处理端在发布前已订阅。不要直接双击 HTML 文件做真实联调 |
+| 三条样例只收到一条 | 普通订阅端只监听当前主题。处理端同时订阅三个主题，检查三张数据卡片 |
+| 发布端显示「回放完成，MQTT 连接已断开」 | 正常结束。核对发送条数和接收结果即可 |
+| 预测提示样本不足或图表为空 | 三条样例只有一个时刻。完整回放后选择 2014 年对应日期，点击查询刷新 |
+| 找不到模块、窗口打不开 | 核对 `python -c "import sys; print(sys.executable)"`，在相同环境安装依赖，用 `python -m tkinter` 检查图形支持 |
+
+```powershell
+# 检查重复监听。同一端口出现多个不同 PID 时逐一核对
+netstat -ano -p tcp | Select-String ':(8765|1883)\s+.*LISTENING'
+Get-Process -Name python,pythonw -ErrorAction SilentlyContinue |
+    Select-Object Id,StartTime,MainWindowTitle,Path
+```
+
+## 原始分工与验收
+
+下面保留课程分工、接口约定和验收清单。当前源码启动和认证以上文为准。旧版[部署与演示记录](docs/部署与演示.md)包含 Windows 打包步骤，早期匿名代理示例不适用于当前认证配置。另见[项目说明](docs/项目说明.md)、[处理模块说明](docs/C模块说明.md)和[历史验收记录](docs/验收记录.md)。
+
+<details>
+<summary>展开三人分工、开发计划及提交要求</summary>
 
 在下表填写 A、B、C 对应的姓名和学号。每位组员先看自己的任务，再看「共同约定与交接接口」和「联调验收标准」。
 
@@ -173,3 +421,5 @@ flowchart LR
 本文件供组内开发协作用。提交时另附老师要求的 `Readme.txt`。项目文件夹用组长的 `学号_姓名_项目名称` 命名，压缩包用 `学号_姓名_项目名称.rar` 命名，压缩包可使用组内任一成员的学号和姓名。
 
 老师列出的答辩与提交日期为 **2026 年 12 月 21 日、28 日，第 5–6 节课**，地点为**嘉定校区安楼 A210**。以本组实际安排为准。各组自备演示环境，现场提交、签字和演示。
+
+</details>

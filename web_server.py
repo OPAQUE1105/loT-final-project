@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +24,7 @@ import webbrowser
 from processing import MessageError, UNITS, parse_message
 from processing.receiver import TOPIC_TO_TYPE, TYPE_TO_TOPIC
 import publisher as pub_mod
+from mqtt_auth import local_account
 from subscriber import Subscriber
 from ui.common import NAMES
 
@@ -979,6 +981,22 @@ def _make_handler(app: TelemetryWebApp) -> type[BaseHTTPRequestHandler]:
             route = urlparse(self.path).path
             try:
                 body = self._read_json_body()
+                # Never use local accounts for remote HTTP clients or cross-origin requests.
+                authority = self.headers.get("Host", "")
+                origin = self.headers.get("Origin")
+                if origin and origin != f"http://{authority}":
+                    return self._send_json(HTTPStatus.FORBIDDEN, {"error": "不允许跨站操作"})
+                roles = {"/api/publisher/start": "publisher", "/api/subscriber/connect": "reader"}
+                if (route in roles and self.client_address[0] == "127.0.0.1"
+                        and authority in (f"127.0.0.1:{self.server.server_port}",
+                                          f"localhost:{self.server.server_port}")
+                        and body.get("transport") != "local"):
+                    body["username"], body["password"] = local_account(
+                        str(body.get("host") or DEFAULT_BROKER_HOST).strip(),
+                        int(body.get("port", DEFAULT_BROKER_PORT)),
+                        str(body.get("username") or ""), str(body.get("password") or ""),
+                        roles[route],
+                    )
                 if route == "/api/publisher/start":
                     return self._send_json(HTTPStatus.OK, {"publisher": app.publisher.start(body)})
                 if route == "/api/publisher/stop":
@@ -1002,7 +1020,13 @@ def _make_handler(app: TelemetryWebApp) -> type[BaseHTTPRequestHandler]:
 
 class TelemetryHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # Windows SO_REUSEADDR can route new requests to an older server.
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, server_address: tuple[str, int], app: TelemetryWebApp) -> None:
         self.app = app
@@ -1025,7 +1049,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--open", action="store_true", help="启动后自动在默认浏览器打开网页")
     args = parser.parse_args(argv)
 
-    server = create_server(args.host, args.port)
+    try:
+        server = create_server(args.host, args.port)
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) in (10048, 10013):
+            print(f"无法监听 {args.host}:{args.port}，端口已占用或被系统保留。"
+                  "请先关闭旧服务，或用 --port 指定其他端口。", file=sys.stderr)
+            return 1
+        raise
     bound_host, bound_port = server.server_address
     url = f"http://{bound_host}:{bound_port}"
     print(f"本机联调总览页：{url}/", flush=True)

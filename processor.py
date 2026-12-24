@@ -186,4 +186,6 @@ if __name__ == "__main__":
         messagebox.showerror("数据库打开失败", str(exc), parent=root)
         root.destroy()
     else:
+        if "--connect" in sys.argv:
+            root.after_idle(window.toggle)
         root.mainloop()

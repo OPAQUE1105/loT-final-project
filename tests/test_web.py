@@ -48,6 +48,12 @@ class WebServerTests(unittest.TestCase):
         with urlopen(req, timeout=5) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
 
+    def test_second_server_cannot_take_over_live_port(self):
+        with self.assertRaises(OSError):
+            with create_server("127.0.0.1", self.port):
+                self.fail("duplicate listener")
+        self.assertEqual(self.get("/api/state")[0], 200)
+
     def test_pages_and_assets(self):
         for route, marker in (
             ("/", "id=\"publisher-root\""),

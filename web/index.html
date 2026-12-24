@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>区域气象数据发布与订阅联调台</title>
+  <link rel="stylesheet" href="./assets/styles.css">
+</head>
+<body class="page-portal" data-page="portal">
+  <header class="portal-header">
+    <div class="portal-brand">
+      <div class="portal-emblem" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#E8923A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 17c2-4 5-4 7 0s5 4 9-6" />
+          <circle cx="20" cy="7" r="2" fill="#2AB398" stroke="#2AB398" />
+          <path d="M3 20h18" stroke="#8CA5C0" stroke-width="1.5" />
+        </svg>
+      </div>
+      <div class="portal-title-group">
+        <h1 class="portal-title">气象数据发布与订阅</h1>
+      </div>
+    </div>
+
+    <div class="portal-nav-center" role="tablist" aria-label="视图切换">
+      <div class="portal-segmented">
+        <button type="button" class="portal-seg-btn is-active" data-view="split" role="tab" aria-selected="true">双端同屏</button>
+        <button type="button" class="portal-seg-btn" data-view="publisher" role="tab" aria-selected="false">发布端</button>
+        <button type="button" class="portal-seg-btn" data-view="subscriber" role="tab" aria-selected="false">订阅端</button>
+      </div>
+    </div>
+
+    <div class="portal-actions">
+      <span class="portal-conn-pill" id="portal-conn-pill">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="portal-conn-text">连接中…</span>
+      </span>
+      <a class="portal-link" href="/publisher" target="_blank" rel="noopener">发布端 ↗</a>
+      <a class="portal-link" href="/subscriber" target="_blank" rel="noopener">订阅端 ↗</a>
+    </div>
+  </header>
+
+  <div id="offline-banner" class="offline-banner" hidden></div>
+
+  <main class="portal-stage mode-split" id="portal-stage">
+    <section class="portal-pane-pub" id="publisher-root" aria-label="物联网数据发布端"></section>
+    <section class="portal-pane-sub" id="subscriber-root" aria-label="环境数据实时订阅端"></section>
+  </main>
+
+  <script src="./assets/app.js"></script>
+</body>
+</html>

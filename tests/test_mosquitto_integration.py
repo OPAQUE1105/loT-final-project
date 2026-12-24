@@ -66,6 +66,8 @@ class MosquittoIntegrationTests(unittest.TestCase):
             self.store,
             host=MQTT_HOST,
             port=MQTT_PORT,
+            username=os.getenv("IOT_TEST_READER", ""),
+            password=os.getenv("IOT_TEST_READER_PASSWORD", ""),
             on_reading=lambda reading: self.received.append(reading),
             on_status=lambda state, detail: self.statuses.append((state, detail)),
             on_error=lambda message: self.errors.append(message),

@@ -34,17 +34,17 @@
   const busChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("iot-telemetry-bus") : null;
 
   function loadSavedConn(storageKey) {
-    const defaults = { transport: "auto", host: "127.0.0.1", port: 1883, username: "", password: "" };
+    const defaults = { transport: "mqtt", host: "127.0.0.1", port: 1883, username: "", password: "" };
     try {
       const raw = window.localStorage.getItem(storageKey);
       if (!raw) return defaults;
       const parsed = JSON.parse(raw);
       return {
-        transport: ["auto", "local", "mqtt"].includes(parsed.transport) ? parsed.transport : "auto",
+        transport: ["auto", "local", "mqtt"].includes(parsed.transport) ? parsed.transport : "mqtt",
         host: String(parsed.host || "127.0.0.1").trim() || "127.0.0.1",
         port: Number(parsed.port) >= 1 && Number(parsed.port) <= 65535 ? Number(parsed.port) : 1883,
         username: String(parsed.username || ""),
-        password: String(parsed.password || ""),
+        password: "",
       };
     } catch (_err) {
       return defaults;
@@ -53,7 +53,7 @@
 
   function saveConn(storageKey, cfg) {
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(cfg));
+      window.localStorage.setItem(storageKey, JSON.stringify({ ...cfg, password: "" }));
     } catch (_err) {
       // ignore storage errors
     }
@@ -84,7 +84,7 @@
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("端口范围 1–65535");
     if (password && !username) throw new Error("填写密码时需填写用户名");
     return {
-      transport: ["auto", "local", "mqtt"].includes(cfg.transport) ? cfg.transport : "auto",
+      transport: ["auto", "local", "mqtt"].includes(cfg.transport) ? cfg.transport : "mqtt",
       host,
       port,
       username,
@@ -330,7 +330,7 @@
             <div class="pub-field">
               <label for="pub-transport">传输通道</label>
               <select class="pub-select" id="pub-transport">
-                <option value="auto">自动（优先外部 Broker）</option>
+                <option value="auto">自动（连接失败时可能转本机总线）</option>
                 <option value="local">本机联调总线</option>
                 <option value="mqtt">外部 MQTT Broker</option>
               </select>
@@ -352,7 +352,7 @@
               </div>
               <div class="pub-field">
                 <label for="pub-password">密码（可选）</label>
-                <input class="pub-input" id="pub-password" type="password" autocomplete="off">
+                <input class="pub-input" id="pub-password" type="password" placeholder="本机 127.0.0.1:1883 留空自动认证" autocomplete="off">
               </div>
             </div>
             <div class="obs-modal-hint" id="pub-settings-hint" hidden></div>
@@ -811,7 +811,7 @@
             <div class="sub-field">
               <label for="sub-transport">传输通道</label>
               <select class="sub-select" id="sub-transport">
-                <option value="auto">自动（优先外部 Broker）</option>
+                <option value="auto">自动（连接失败时可能转本机总线）</option>
                 <option value="local">本机联调总线</option>
                 <option value="mqtt">外部 MQTT Broker</option>
               </select>
@@ -833,7 +833,7 @@
               </div>
               <div class="sub-field">
                 <label for="sub-password">密码（可选）</label>
-                <input class="sub-input" id="sub-password" type="password" autocomplete="off">
+                <input class="sub-input" id="sub-password" type="password" placeholder="本机 127.0.0.1:1883 留空自动认证" autocomplete="off">
               </div>
             </div>
             <div class="obs-modal-error" id="sub-settings-error" hidden></div>

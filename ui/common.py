@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import ttk
 import webbrowser
 
+from mqtt_auth import local_account
 from processing import UNITS
 
 NAMES = {"temperature": "温度", "humidity": "湿度", "pressure": "气压"}
@@ -178,7 +179,7 @@ class Window:
             if locked:
                 entry.configure(state="disabled")
 
-        hint_text = "请先断开连接后再修改设置" if locked else ""
+        hint_text = "请先断开连接后再修改设置" if locked else "本机 127.0.0.1:1883 留空账号密码可自动使用项目只读账号。"
         msg_var = tk.StringVar(value=hint_text)
         msg_label = tk.Label(frame, textvariable=msg_var, bg=PALETTE["surface"],
                              fg=PALETTE["muted"], font=("Microsoft YaHei UI", 8),
@@ -243,6 +244,7 @@ class Window:
             session = self.session
             events = self.events
             try:
+                options["username"], options["password"] = local_account(**options, role="reader")
                 self.receiver = self.make_receiver(
                     **options,
                     on_status=lambda state, detail: events.put((session, "status", (state, detail))),

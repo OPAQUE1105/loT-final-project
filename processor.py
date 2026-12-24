@@ -11,6 +11,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
 from processing import MQTTReceiver, ReadingStore, StorageError, analyze_correlation, forecast_temperature
+from processing.forecast import METHOD_HOURLY, METHOD_LABELS
 from ui.charts import render
 from ui.common import COLORS, NAMES, SENSORS, Window, display_value
 
@@ -26,9 +27,9 @@ def date_range(first, last):
     return start.isoformat() + "T00:00:00", end.isoformat() + "T00:00:00"
 
 
-def query(store, mode, sensor, start, end):
+def query(store, mode, sensor, start, end, method=METHOD_HOURLY):
     if mode == "forecast":
-        return forecast_temperature(store, start, end)
+        return forecast_temperature(store, start, end, method=method)
     if mode == "correlation":
         return analyze_correlation(store, start, end)
     return store.query(sensor, start, end)
@@ -70,6 +71,10 @@ class ProcessorWindow(Window):
         self.sensor.current(0)
         self.sensor.pack(side="right")
         self.sensor.bind("<<ComboboxSelected>>", self.search)
+        self.method = ttk.Combobox(bar, values=list(METHOD_LABELS.values()),
+                                   state="readonly", width=22)
+        self.method.set(METHOD_LABELS[METHOD_HOURLY])
+        self.method.bind("<<ComboboxSelected>>", self.search)
         filters = ttk.Frame(self.body)
         filters.pack(fill="x", pady=10)
         self.first = tk.StringVar(value="2014-02-13")
@@ -125,6 +130,10 @@ class ProcessorWindow(Window):
             self.sensor.pack(side="right")
         else:
             self.sensor.pack_forget()
+        if mode == "forecast":
+            self.method.pack(side="right")
+        else:
+            self.method.pack_forget()
         sensor = SENSORS[self.sensor.get()] if mode == "history" else "temperature"
         self.detail.configure(text="")
         self.ax.clear()
@@ -142,7 +151,8 @@ class ProcessorWindow(Window):
         def complete(future):
             events.put((None, "result", (ticket, mode, sensor, start, end, future)))
 
-        self.job = self.worker.submit(query, self.store, mode, sensor, start, end)
+        self.job = self.worker.submit(query, self.store, mode, sensor, start, end,
+                                      list(METHOD_LABELS)[self.method.current()])
         self.job.add_done_callback(complete)
 
     def handle_event(self, kind, payload):
@@ -176,4 +186,6 @@ if __name__ == "__main__":
         messagebox.showerror("数据库打开失败", str(exc), parent=root)
         root.destroy()
     else:
+        if "--connect" in sys.argv:
+            root.after_idle(window.toggle)
         root.mainloop()

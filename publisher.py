@@ -1,7 +1,7 @@
 """回放课程提供的温度、湿度和气压数据。"""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 import json
 from math import isfinite
@@ -14,6 +14,8 @@ from time import monotonic
 from uuid import uuid4
 
 from paho.mqtt import client as mqtt
+
+from mqtt_auth import local_account
 
 
 DATA_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent / "data"
@@ -85,6 +87,10 @@ class ReplaySettings:
     mode: str
     username: str
     password: str
+
+    def with_local_account(self):
+        username, password = local_account(self.host, self.port, self.username, self.password, "publisher")
+        return replace(self, username=username, password=password)
 
     def validate(self):
         if not self.host:
@@ -248,7 +254,7 @@ def open_window(args):
                 entry.configure(state="disabled")
 
         hint_var = tk.StringVar(
-            value="回放进行中，请先停止后再修改设置。" if active else "保存后将在下次开始回放时生效。"
+            value="回放进行中，请先停止后再修改设置。" if active else "本机 127.0.0.1:1883 留空账号密码可自动使用项目发布账号。"
         )
         hint_label = tk.Label(frame, textvariable=hint_var, bg=surface, fg=muted,
                               font=("Microsoft YaHei UI", 8), wraplength=280, justify="left")
@@ -385,7 +391,7 @@ def open_window(args):
 
         def work():
             try:
-                replay(settings, stop, lambda kind, text: updates.put((kind, text)))
+                replay(settings.with_local_account(), stop, lambda kind, text: updates.put((kind, text)))
                 result = "已停止，连接已断开" if stop.is_set() else "回放完成，连接已断开"
             except (ValueError, RuntimeError, OSError) as error:
                 result = f"回放失败：{error}"
@@ -464,7 +470,7 @@ def main():
     settings = ReplaySettings(args.data_dir, args.host, args.port, args.interval, args.mode,
                               os.getenv("MQTT_USERNAME", ""), os.getenv("MQTT_PASSWORD", ""))
     try:
-        replay(settings, Event(), lambda _kind, text: print(text, flush=True))
+        replay(settings.with_local_account(), Event(), lambda _kind, text: print(text, flush=True))
     except KeyboardInterrupt:
         print("已停止，连接已断开。")
         return 130

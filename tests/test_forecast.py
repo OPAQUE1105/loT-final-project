@@ -145,6 +145,33 @@ class ForecastTests(unittest.TestCase):
         self.assertEqual(result["analysis_start"], self.start)
         self.assertEqual(result["analysis_end"], self.end)
 
+    def test_hourly_uses_only_known_pairs_and_ignores_newer_measurements(self):
+        self.store.save("2014-03-01T00:00:00", "temperature", 2)
+        self.store.save("2014-03-01T01:00:00", "temperature", 5)
+        self.store.save(self.start, "temperature", 10)
+        self.store.save("2014-03-02T00:50:00", "temperature", 99)
+        self.store.save("2014-03-02T01:00:00", "temperature", 12)
+        result = forecast_temperature(self.store, "2014-03-02T01:00:00", self.end, method="hourly")
+        self.assertEqual(result["points"][0]["predicted"], 11)
+        self.assertEqual(result["rmse"], 1)
+        self.assertIsNone(result["r2"])
+
+    def test_daily_weighting_and_metrics(self):
+        for day, value in [(1, 2), (2, 4), (3, 7), (4, 6), (5, 8)]:
+            self.store.save(f"2014-03-0{day}T00:00:00", "temperature", value)
+        result = forecast_temperature(self.store, "2014-03-04", "2014-03-06", method="daily")
+        self.assertEqual([p["predicted"] for p in result["points"]], [5, 5.75])
+        self.assertAlmostEqual(result["rmse"], ((1 + 2.25**2) / 2)**0.5)
+        self.assertAlmostEqual(result["r2"], 1 - (1 + 2.25**2) / 2)
+
+    def test_hourly_fallback_and_missing_hour(self):
+        self.add_temperatures([3])
+        self.add_temperatures([5], first=self.start)
+        self.store.save("2014-03-02T00:20:00", "temperature", 7)
+        result = forecast_temperature(self.store, self.start, self.end, method="hourly")
+        self.assertEqual(result["points"][0]["predicted"], 3)
+        self.assertEqual(result["missing_reference"], 1)
+
     def test_validates_method_bounds_and_store(self):
         with self.assertRaises(ValueError):
             forecast_temperature(self.store, self.start, self.end, method="magic")

@@ -255,7 +255,7 @@ class WebPublisherManager:
             "status": "idle",
             "status_text": "就绪",
             "running": False,
-            "transport": "auto",
+            "transport": "mqtt",
             "active_transport": None,
             "host": DEFAULT_BROKER_HOST,
             "port": DEFAULT_BROKER_PORT,
@@ -312,7 +312,7 @@ class WebPublisherManager:
             mode = resolve_mode(config.get("mode", "sample"))
             username = str(config.get("username") or "")
             password = str(config.get("password") or "")
-            transport = str(config.get("transport") or "auto").strip().lower()
+            transport = str(config.get("transport") or "mqtt").strip().lower()
             if transport not in VALID_TRANSPORTS:
                 raise ValueError("传输方式仅支持 auto、local 或 mqtt。")
 
@@ -550,7 +550,7 @@ class WebSubscriberManager:
         self._connected = False
         self._state = "disconnected"
         self._status_text = "未连接"
-        self._transport = "auto"
+        self._transport = "mqtt"
         self._active_transport: str | None = None
         self._host = DEFAULT_BROKER_HOST
         self._port = DEFAULT_BROKER_PORT
@@ -629,7 +629,7 @@ class WebSubscriberManager:
         password = str(config.get("password") or "")
         if password and not username:
             raise ValueError("使用密码时请填写用户名。")
-        transport = str(config.get("transport") or "auto").strip().lower()
+        transport = str(config.get("transport") or "mqtt").strip().lower()
         if transport not in VALID_TRANSPORTS:
             raise ValueError("传输方式仅支持 auto、local 或 mqtt。")
         sensor = resolve_sensor_key(config.get("sensor", self._sensor))

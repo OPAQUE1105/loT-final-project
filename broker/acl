@@ -1,0 +1,9 @@
+user publisher
+topic write iot/temperature
+topic write iot/humidity
+topic write iot/pressure
+
+user reader
+topic read iot/temperature
+topic read iot/humidity
+topic read iot/pressure

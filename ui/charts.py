@@ -60,7 +60,9 @@ def render(ax, mode, sensor, result):
             ax.plot(times, [p["actual"] for p in points], color="#3466ad", label="真实温度", marker=marker)
             ax.plot(times, [p["predicted"] for p in points], "--", color="#bf542d",
                     label="预测温度", marker=marker)
+            r2 = "无定义" if result["r2"] is None else f'{result["r2"]:.3f}'
             summary = (f'{result["method_label"]}    MAE {result["mae"]:.3f} ℃    '
+                       f'RMSE {result["rmse"]:.3f} ℃    R² {r2}    '
                        f'有效 {result["valid_points"]} 点    缺少参考值 {result["missing_reference"]} 点')
     ax.legend(loc="upper right")
     return summary

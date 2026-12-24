@@ -1,0 +1,16 @@
+name: iot-weather
+services:
+  broker:
+    image: eclipse-mosquitto:2.0.23
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1883:1883"
+      - "${LAN_IP:?Run python broker/deploy.py with your LAN IPv4 address}:1883:1883"
+    volumes:
+      - ./broker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./broker/acl:/mosquitto/config/acl:ro
+      - ./runtime/broker/passwd:/mosquitto/config/passwd:ro
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "3"

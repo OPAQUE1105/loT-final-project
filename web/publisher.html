@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>物联网数据发布端 · 遥测回放控制台</title>
+  <link rel="stylesheet" href="./assets/styles.css">
+</head>
+<body class="page-publisher" data-page="publisher">
+  <header class="portal-header">
+    <div class="portal-brand">
+      <div class="portal-emblem" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#E8923A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12h10" />
+          <path d="M12 7l5 5-5 5" />
+          <circle cx="5" cy="12" r="2" fill="#E8923A" />
+        </svg>
+      </div>
+      <div class="portal-title-group">
+        <h1 class="portal-title">物联网数据发布端</h1>
+      </div>
+    </div>
+
+    <div class="portal-actions">
+      <span class="portal-conn-pill" id="portal-conn-pill">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="portal-conn-text">连接中…</span>
+      </span>
+      <a class="portal-link" href="/">← 总览</a>
+      <a class="portal-link is-current" href="/publisher">发布端</a>
+      <a class="portal-link" href="/subscriber">订阅端 ↗</a>
+    </div>
+  </header>
+
+  <div id="offline-banner" class="offline-banner" hidden></div>
+
+  <main class="standalone-main">
+    <section id="publisher-root" aria-label="物联网数据发布端"></section>
+  </main>
+
+  <script src="./assets/app.js"></script>
+</body>
+</html>

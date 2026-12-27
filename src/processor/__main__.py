@@ -11,7 +11,9 @@ if __name__ == "__main__":
     root = tk.Tk()
     db = Path(sys.executable).parent / "runtime/readings.db" if getattr(sys, "frozen", False) else None
     try:
-        window = ProcessorWindow(root, ReadingStore(db))
+        store = ReadingStore(db)
+        store.clear_readings()
+        window = ProcessorWindow(root, store)
     except StorageError as exc:
         messagebox.showerror("数据库打开失败", str(exc), parent=root)
         root.destroy()

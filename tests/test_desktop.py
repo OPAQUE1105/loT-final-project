@@ -1,6 +1,7 @@
 """Exercise desktop workflows without a running MQTT server."""
 from pathlib import Path
 from types import SimpleNamespace
+from time import monotonic, sleep
 import tkinter as tk
 from tkinter import ttk
 import unittest
@@ -68,12 +69,31 @@ class DesktopTests(unittest.TestCase):
             store.save_many(self.rows)
             window = ProcessorWindow(self.root, store)
             try:
-                for mode in ("history", "forecast", "correlation"):
+                self.assertEqual(list(window.tabs), ["history", "forecast"])
+                for mode in ("history", "forecast"):
                     window.tabs[mode].invoke()
                     window.job.result(timeout=5)
                     self.assertEqual(window.mode.get(), mode)
-                    self.assertEqual(bool(window.sensor.winfo_manager()), mode == "history")
+                    self.assertTrue(window.sensor.winfo_manager())
                     self.assertEqual(bool(window.method.winfo_manager()), mode == "forecast")
+                    for name, symbol in (("湿度", "%RH"), ("气压", "hPa"), ("温度", "℃")):
+                        window.sensor.set(name)
+                        window.sensor.event_generate("<<ComboboxSelected>>")
+                        window.job.result(timeout=5)
+                        deadline = monotonic() + 3
+                        while symbol not in window.ax.get_ylabel() and monotonic() < deadline:
+                            self.root.update()
+                            sleep(0.01)
+                        self.assertIn(symbol, window.ax.get_ylabel())
+                        if mode == "forecast":
+                            self.assertIn(symbol, window.outlook.cget("text"))
+                window.sensor.set("气压")
+                window.search()
+                window.handle_event("reading", dict(type="humidity", timestamp="2025-01-01T00:00:00", value=90))
+                self.assertIsNone(window.refresh_timer)
+                window.handle_event("reading", dict(type="pressure", timestamp="2025-01-01T00:00:00", value=1010))
+                self.assertIsNotNone(window.refresh_timer)
+                self.root.after_cancel(window.refresh_timer)
             finally:
                 window.worker.shutdown()
                 self.root.after_cancel(window.timer)
@@ -91,12 +111,16 @@ class DesktopTests(unittest.TestCase):
                         topic="iot/temperature", payload=f'{{"2025-01-02T{hour:02d}:00:00":{value}}}'))
                 self.assertIsNotNone(window.refresh_timer)
                 window.job.result(timeout=5)
-                self.root.after_cancel(window.refresh_timer)
-                window.refresh_readings()
+                deadline = monotonic() + 5
+                while "下一期预测" not in window.outlook.cget("text") and monotonic() < deadline:
+                    self.root.update()
+                    sleep(0.02)
+                self.assertIn("2025-01-02 03:00", window.outlook.cget("text"))
+                self.assertEqual(list(window.ax.lines[0].get_ydata()), [11, 13, 14])
                 result = window.job.result(timeout=5)
                 self.assertEqual(result["valid_points"], 2)
                 self.assertEqual(window.last.get(), "2025-01-02")
-                self.assertEqual(window.first.get(), "2024-12-27")
+                self.assertEqual(window.first.get(), "2025-01-02")
                 window.follow.set(False)
                 window.search()
                 window.handle_event("reading", dict(type="temperature", timestamp="2025-01-03T00:00:00", value=15))

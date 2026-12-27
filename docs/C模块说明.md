@@ -11,7 +11,6 @@
 | [`src/processor/processing/receiver.py`](../src/processor/processing/receiver.py) | 独立 MQTT client ID、订阅三个主题、解析单条读数、保存到 SQLite、连接状态与错误回调 |
 | [`src/processor/processing/storage.py`](../src/processor/processing/storage.py) | SQLite 建表、按「类型＋测量时间」去重、历史与最新读数查询 |
 | [`src/processor/processing/forecast.py`](../src/processor/processing/forecast.py) | 温度预测、真实值与预测值对齐、MAE 与有效点数 |
-| [`src/processor/processing/correlation.py`](../src/processor/processing/correlation.py) | 同一测量时间的温湿度配对、样本数、Pearson 相关系数 |
 | [`tests/`](../tests) | 61 项默认标准库 `unittest` 测试，另有 1 项可选的真实 Mosquitto 整合测试（默认跳过）；默认 MQTT 测试使用替身客户端，不需要实际 Broker |
 
 ## 2. 运行与测试
@@ -102,7 +101,7 @@ receiver.stop()    # 断开并停止背景线程；未启动时返回 False
 
 主题不认识、JSON 不合法、UTF-8 无效、对象不是单一读数、时间为空或带时区、数值为空／非数字时，该消息不入库，并通过 `on_error` 报告；接收器会继续运行。连接失败、Broker 拒绝连接或订阅被拒也会通过状态与 `on_error` 反映。可单独使用 `parse_message(topic, payload)` 校验一帧，无效时抛 `MessageError`。
 
-## 5. 交给 B 的两个分析接口
+## 5. 预测接口
 
 ### 5.1 温度预测
 
@@ -133,21 +132,9 @@ result = forecast_temperature(
 
 算法是**前一天同一时刻的持续性基线**：对检验时刻 `t`，只取实际已观测的 `t - 1 天` 温度作为 `predicted`。不使用 `t` 或之后的温度，也不使用其他数据类型。没有参考值的检验时刻不进入 `points`，但计入 `missing_reference`；有真实数据但有效点少于 `min_valid_points` 时，`status` 为 `insufficient_data`，`mae` 为 `None`，已配对的点仍会返回，供界面展示提示。完全没数据时 `status` 为 `no_data`。
 
-### 5.2 温湿度关联
+### 5.2 三类传感器预测
 
-```python
-from src.processor.processing import analyze_correlation
-
-result = analyze_correlation(
-    store,
-    start="2014-05-26T00:00:00",
-    end="2014-06-09T00:00:00",
-)
-```
-
-返回字典包含 `status`、`message`、`coefficient`（无单位的 Pearson r，范围 -1 到 1）、`sample_count`、`points`、`skipped`、`min_pairs`、`method`（`pearson`）、`start`、`end`。每个 `points` 项为 `{"timestamp", "temperature", "humidity"}`，按时间升序。`skipped` 为 `{"temperature_only": 数量, "humidity_only": 数量}`：分别表示只有温度或只有湿度的时刻，这些时刻不进入配对，也不会用其他时刻填补。相同测量时间用字符串精确匹配。
-
-`status` 为 `ok`、`no_data`、`insufficient_data`（配对数少于 `min_pairs`，默认至少 2）或 `undefined`（配对足够，但温度或湿度完全没有变化，Pearson 系数无定义）。除 `ok` 外 `coefficient` 都为 `None`。传 `start=None` / `end=None` 表示该端不设限；也可以直接查全期间。相关方向与强度由 B 在图中标注：本项目实测为负相关（温度升高时湿度倾向降低）。
+`forecast_sensor(store, sensor, start, end)` 接受 `temperature`、`humidity` 或 `pressure`。原有 `forecast_temperature` 接口继续可用。按小时、天和月的回测和下一期预测由 `periods.py` 处理。以下历史验收数据描述旧版结果。
 
 ## 6. 实际数据验证结果
 

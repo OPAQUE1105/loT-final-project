@@ -92,8 +92,32 @@ class AnalysisTests(unittest.TestCase):
         self.assertIn("RMSE 3.000", summary)
         self.assertIn("R² 无定义", summary)
         self.assertEqual(len(self.ax.lines), 2)
-        self.assertIn("负相关", self.draw("correlation"))
-        self.assertEqual(len(self.ax.collections[0].get_offsets()), 2)
+
+    def test_both_views_use_selected_readings_and_units_at_all_scales(self):
+        sensors = {"temperature": (12, "℃"), "humidity": (65, "%RH"), "pressure": (1012, "hPa")}
+        times = ("2025-01-01T00:00", "2025-01-01T01:00", "2025-01-02T00:00", "2025-02-01T00:00")
+        for sensor, (value, _) in sensors.items():
+            for stamp in times:
+                self.db.save(stamp, sensor, value)
+        for sensor, (value, symbol) in sensors.items():
+            for unit in (None, "hour", "day", "month"):
+                with self.subTest(sensor=sensor, unit=unit):
+                    args = (sensor, "2025-01-01", "2025-03-01")
+                    rows = query(self.db, "history", *args, unit=unit)
+                    self.assertEqual({row["value"] for row in rows}, {value})
+                    result = query(self.db, "forecast", *args, unit=unit)
+                    self.assertEqual(result["unit"], symbol)
+                    self.assertEqual(result["forward"]["predicted"], value)
+                    self.assertEqual({p["actual"] for p in result["points"]}, {value})
+                    summary = render(self.ax, "forecast", sensor, result, unit)
+                    self.assertIn(symbol, self.ax.get_ylabel())
+                    self.assertIn(symbol, summary)
+
+    def test_humidity_trend_stays_in_range(self):
+        self.db.save("2025-01-01", "humidity", 40)
+        self.db.save("2025-01-02", "humidity", 99)
+        result = query(self.db, "forecast", "humidity", "2025-01-01", "2025-01-03", unit="day")
+        self.assertEqual(result["forward"]["predicted"], 100)
 
     def test_mqtt_readings_drive_backtest_and_next_hour(self):
         from src.processor.processing import MQTTReceiver

@@ -35,7 +35,7 @@ class ForecastTests(unittest.TestCase):
         self.assertEqual(result["actual_points"], 6)
         self.assertEqual(result["missing_reference"], 0)
         self.assertEqual(result["method"], "previous_day")
-        self.assertEqual(result["method_label"], "前一天同一時刻溫度")
+        self.assertEqual(result["method_label"], "前一天同一时刻读数")
         self.assertEqual(result["unit"], "℃")
         self.assertEqual(result["analysis_start"], self.start)
         self.assertEqual(result["analysis_end"], self.end)

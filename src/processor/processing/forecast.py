@@ -1,4 +1,4 @@
-"""C：溫度預測、真實值對照與 MAE 計算。"""
+"""基于单一传感器的历史观测进行滚动回测和下一期预测。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import math
 from typing import Any
 
-from .storage import ReadingStore, normalize_timestamp
+from .storage import UNITS, ReadingStore, normalize_timestamp
 
 
 METHOD_PREVIOUS_DAY = "previous_day"
@@ -16,11 +16,16 @@ METHOD_DAILY = "daily"
 METHOD_ADAPTIVE = "adaptive"
 METHOD_LABELS = {
     METHOD_ADAPTIVE: "自适应 1 小时滚动预测",
-    METHOD_PREVIOUS_DAY: "前一天同一時刻溫度",
+    METHOD_PREVIOUS_DAY: "前一天同一时刻读数",
     METHOD_DAILY: "24 小时加权预测",
     METHOD_HOURLY: "1 小时滚动预测",
 }
-FORECAST_UNIT = "℃"
+
+
+def bound_prediction(sensor, value):
+    if sensor == "humidity":
+        return min(100.0, max(0.0, value))
+    return value
 
 
 def _predict(history, target, method):
@@ -111,22 +116,23 @@ def error_metrics(points):
     }
 
 
-def forecast_temperature(
+def forecast_sensor(
     store: ReadingStore,
+    sensor: str,
     start: str | datetime,
     end: str | datetime,
     *,
     method: str = METHOD_PREVIOUS_DAY,
     min_valid_points: int = 1,
 ) -> dict[str, Any]:
-    """以較早的溫度預測後續檢驗時段，回傳 B 介面可用的預測對照。
+    """以較早的觀測值預測後續檢驗時段，回傳 B 介面可用的預測對照。
 
     檢驗時段是 ``[start, end)``。默认保留前日基线。daily 提前 24 小时预测，
     adaptive 使用过去 30 天的日周期和短期趋势，样本不足时使用 hourly。
     hourly 提前 1 小时滚动预测，缺少整点偏移参考时回退到前日同期。
 
     回傳字典的 ``status`` 是 ``ok``、``no_data`` 或 ``insufficient_data``。
-    成功時 ``mae`` 為平均絕對誤差（單位 ℃），``points`` 每筆包含
+    成功時 ``mae`` 為平均絕對誤差（单位随传感器变化），``points`` 每筆包含
     ``timestamp``、``actual``、``predicted`` 與 ``absolute_error``。
     """
     if not isinstance(store, ReadingStore):
@@ -153,7 +159,7 @@ def forecast_temperature(
     horizon = timedelta(hours=1) if method in (METHOD_HOURLY, METHOD_ADAPTIVE) else one_day
     reference_end = end_time - horizon
     # One consistent SQLite snapshot, even while new MQTT readings are arriving.
-    rows = store.query("temperature", start=reference_start, end=end_text)
+    rows = store.query(sensor, start=reference_start, end=end_text)
     actual_rows = [row for row in rows if row["timestamp"] >= start_text]
     references = {datetime.fromisoformat(row["timestamp"]): float(row["value"]) for row in rows}
 
@@ -171,6 +177,7 @@ def forecast_temperature(
             value = _predict(references, target, method)
             if method == METHOD_ADAPTIVE:
                 model = METHOD_HOURLY
+        value = bound_prediction(sensor, value)
         forward = {"origin": origin.isoformat(), "timestamp": target.isoformat(),
                    "predicted": value, "method": model}
 
@@ -184,6 +191,7 @@ def forecast_temperature(
         if predicted is None:
             missing_reference += 1
             continue
+        predicted = bound_prediction(sensor, predicted)
         actual = float(row["value"])
         points.append({
             "timestamp": row["timestamp"],
@@ -196,18 +204,18 @@ def forecast_temperature(
     metrics = {"mae": None, "rmse": None, "r2": None}
     if not actual_rows:
         status = "no_data"
-        message = "該時間範圍內暫無溫度資料。"
+        message = "该时间范围内暂无读数。"
     elif valid_points < min_valid_points:
         status = "insufficient_data"
         message = (
             f"有效比較點數不足：需要至少 {min_valid_points} 點，"
-            f"目前只有 {valid_points} 點；缺少对应的历史参考温度。"
+            f"目前只有 {valid_points} 點；缺少对应的历史参考读数。"
         )
     else:
         status = "ok"
         metrics = error_metrics(points)
         mae = metrics["mae"]
-        message = f"共 {valid_points} 個有效比較點，MAE 為 {mae:.4f} ℃。"
+        message = f"共 {valid_points} 個有效比較點，MAE 為 {mae:.4f} {UNITS[sensor]}。"
 
     return {
         "status": status,
@@ -215,7 +223,7 @@ def forecast_temperature(
         "points": points,
         "forward": forward,
         **metrics,
-        "unit": FORECAST_UNIT,
+        "unit": UNITS[sensor],
         "valid_points": valid_points,
         "actual_points": len(actual_rows),
         "missing_reference": missing_reference,
@@ -227,3 +235,9 @@ def forecast_temperature(
         "reference_start": reference_start.isoformat(),
         "reference_end": reference_end.isoformat(),
     }
+
+
+def forecast_temperature(store, start, end, *, method=METHOD_PREVIOUS_DAY, min_valid_points=1):
+    """兼容原有温度预测接口。"""
+    return forecast_sensor(store, "temperature", start, end, method=method,
+                           min_valid_points=min_valid_points)

@@ -15,8 +15,7 @@ from .storage import (
     ReadingStore,
     StorageError,
 )
-from .forecast import METHOD_LABELS, forecast_temperature
-from .correlation import analyze_correlation, pearson_correlation
+from .forecast import METHOD_LABELS, forecast_sensor, forecast_temperature
 
 __all__ = [
     "DEFAULT_DB_PATH",
@@ -30,8 +29,7 @@ __all__ = [
     "SENSOR_TYPES",
     "StorageError",
     "UNITS",
-    "analyze_correlation",
+    "forecast_sensor",
     "forecast_temperature",
     "parse_message",
-    "pearson_correlation",
 ]

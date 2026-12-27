@@ -4,7 +4,7 @@
 
 完整的需求说明、系统设计、软件使用说明和限制见 [项目文档](docs/项目文档.md)。
 
-[日常启动](#日常启动) · [首次安装与部署](#首次安装与部署) · [连接与账号](#连接与账号) · [局域网多机](#局域网多机) · [启动参数](#启动参数) · [数据与分析](#数据与分析) · [测试与停机](#测试与停机) · [故障排查](#故障排查) · [原始分工与验收](#原始分工与验收)
+[构建 Windows 可执行文件](#构建-windows-可执行文件) · [日常启动](#日常启动) · [首次安装与部署](#首次安装与部署) · [连接与账号](#连接与账号) · [局域网多机](#局域网多机) · [启动参数](#启动参数) · [数据与分析](#数据与分析) · [测试与停机](#测试与停机) · [故障排查](#故障排查) · [原始分工与验收](#原始分工与验收)
 
 ## Windows 自动部署
 
@@ -20,7 +20,45 @@
 
 请在原部署目录运行以复用 `runtime/broker/accounts.json`。换到全新目录会生成新账号，并替换同名 Compose 项目的容器。重建时已有连接会短暂断开。日常使用按下节启动即可。使用 `--start` 时保持终端开启，关闭三个窗口后脚本退出，容器继续运行。
 
-## 构建 Windows 订阅端 EXE
+## 构建 Windows 可执行文件
+
+在 Windows 上安装带 Tcl/Tk 的 Python 3.10 或更高版本，在项目根目录打开 PowerShell。首次安装依赖需要联网。打包无需启动 Docker，MQTT 代理仍按[首次安装与部署](#首次安装与部署)单独部署。
+
+### 构建三个客户端
+
+先创建打包环境。以下命令直接调用虚拟环境中的 Python，无需激活环境。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt "pyinstaller>=6,<7"
+```
+
+关闭正在运行的旧版 EXE，再按需执行下面的命令。构建全部客户端时依次执行三个部分。
+
+```powershell
+# 发布端及默认回放数据
+.\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --noupx --paths . --specpath build --name IoT-Publisher src/publisher/__main__.py
+New-Item -ItemType Directory -Force .\dist\data | Out-Null
+Copy-Item .\data\*.txt .\dist\data\
+
+# 订阅端（脚本自行管理打包环境）
+python build_subscriber.py
+
+# 数据处理端
+.\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --noupx --paths . --specpath build --name IoT-Processor src/processor/__main__.py
+```
+
+执行 `Get-ChildItem .\dist\*.exe` 查看产物。目标 Windows 电脑无需安装 Python，双击对应的 EXE 即可打开窗口。
+
+| 客户端 | 构建产物 | 复制到其他电脑时的注意事项 |
+| --- | --- | --- |
+| 发布端 | `dist/IoT-Publisher.exe` | 将 `dist/data/` 一起复制到 EXE 旁边，保留三个传感器的 TXT 文件 |
+| 订阅端 | `dist/IoT-Subscriber.exe` | 只需复制 EXE |
+| 数据处理端 | `dist/IoT-Processor.exe` | 放在可写目录，程序会在 EXE 旁创建 `runtime/readings.db`，每次启动都会清空采样记录 |
+
+跨电脑运行时，在各端设置中填写代理电脑的局域网 IP、端口和[对应账号](#连接与账号)。先让订阅端和数据处理端连接成功，再用发布端回放样例，确认两端都收到数据。
+
+### 仅构建订阅端
 
 在 Windows 项目根目录执行 `python build_subscriber.py`。脚本创建独立环境 `build/venv`，安装 PyInstaller 和 Paho MQTT，将桌面订阅端 `src/subscriber/__main__.py` 打包成 `dist/IoT-Subscriber.exe`，随后自动初始化并关闭测试窗口。看到 `Verified` 表示启动检查通过。此过程无需 Docker。
 

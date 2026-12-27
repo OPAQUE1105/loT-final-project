@@ -5,5 +5,4 @@ __pycache__/
 *.py[cod]
 /runtime/
 /build/
-/dist/
 *.spec

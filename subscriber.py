@@ -1,4 +1,5 @@
 """单主题订阅窗口。"""
+import sys
 import tkinter as tk
 from threading import RLock
 from tkinter import ttk
@@ -196,4 +197,7 @@ class SubscriberWindow(Window):
 if __name__ == "__main__":
     root = tk.Tk()
     window = SubscriberWindow(root)
+    if '--smoke-test' in sys.argv:
+        root.withdraw()
+        root.after_idle(window.close)
     root.mainloop()

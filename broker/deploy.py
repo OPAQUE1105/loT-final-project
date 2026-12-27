@@ -1,4 +1,4 @@
-"""Start authenticated Mosquitto on localhost and one chosen IPv4 interface."""
+"""Start authenticated Mosquitto on localhost and optionally one LAN interface."""
 import argparse
 import ipaddress
 import json
@@ -12,14 +12,22 @@ ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / "runtime" / "broker"
 
 
+def lan_address(value):
+    ip = ipaddress.IPv4Address(value)
+    if ip.is_loopback or ip.is_unspecified or ip.is_multicast:
+        raise argparse.ArgumentTypeError("Select a specific LAN interface address.")
+    try:
+        with socket.socket() as probe:
+            probe.bind((str(ip), 0))
+    except OSError as exc:
+        raise argparse.ArgumentTypeError(f"Cannot bind {ip}: {exc}") from exc
+    return str(ip)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("lan_ip", type=ipaddress.IPv4Address)
+    parser.add_argument("lan_ip", nargs="?", type=lan_address)
     ip = parser.parse_args().lan_ip
-    if ip.is_loopback or ip.is_unspecified or ip.is_multicast:
-        parser.error("Select a specific LAN interface address.")
-    with socket.socket() as probe:
-        probe.bind((str(ip), 0))
 
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     credentials = STATE / "accounts.json"
@@ -31,7 +39,7 @@ def main():
     accounts = json.loads(credentials.read_text(encoding="utf-8"))
     # Keep plaintext out of process arguments, the container environment and logs.
     records = "".join(f"{user}:{accounts[user]}\n" for user in ("publisher", "reader"))
-    env = dict(os.environ, LAN_IP=str(ip))
+    env = dict(os.environ, LAN_IP=ip or "127.0.0.1")
     compose = ["docker", "compose", "--project-directory", str(ROOT)]
     image = subprocess.check_output(compose + ["config", "--images"], env=env, text=True).strip()
     hashed = subprocess.run(
@@ -42,7 +50,8 @@ def main():
     (STATE / "passwd").write_bytes(hashed)
     subprocess.run(compose + ["up", "-d", "--force-recreate", "--wait", "broker"],
                    env=env, check=True)
-    print(f"MQTT 127.0.0.1:1883 / {ip}:1883 | {credentials}")
+    lan = f" / {ip}:1883" if ip else ""
+    print(f"MQTT 127.0.0.1:1883{lan} | {credentials}")
 
 
 if __name__ == "__main__":

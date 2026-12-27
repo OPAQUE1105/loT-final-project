@@ -4,6 +4,26 @@
 
 [日常启动](#日常启动) · [首次安装与部署](#首次安装与部署) · [连接与账号](#连接与账号) · [局域网多机](#局域网多机) · [启动参数](#启动参数) · [数据与分析](#数据与分析) · [测试与停机](#测试与停机) · [故障排查](#故障排查) · [原始分工与验收](#原始分工与验收)
 
+## Windows 自动部署
+
+在项目根目录运行，需 Python 3.10+（含 Tk）、已启动的 Docker Desktop 和 Docker Compose。首次运行需联网安装依赖。以下命令按场景任选一条。
+
+| 场景 | 命令 |
+|---|---|
+| 仅本机部署 | `python deploy.py` |
+| 本机部署后打开网页和数据处理窗口 | `python deploy.py --start` |
+| 局域网部署并启动界面 | `python deploy.py --lan-ip 192.168.43.84 --start` |
+
+局域网示例 IP 请替换为代理主机当前的 Wi-Fi 或以太网 IPv4。脚本检查 Docker、创建或复用 `.venv`、安装依赖、重建 Mosquitto，并通过回环地址验证两个账号的 MQTT 登录。未指定 IP 时只监听本机。脚本不修改防火墙，其他设备仍需单独验证网络可达性。
+
+请在原部署目录运行以复用 `runtime/broker/accounts.json`。换到全新目录会生成新账号，并替换同名 Compose 项目的容器。重建时已有连接会短暂断开。日常使用按下节启动即可。使用 `--start` 时保持终端开启，退出数据处理窗口后按 Ctrl+C 停止网页，容器继续运行。
+
+## 构建 Windows 订阅端 EXE
+
+在 Windows 项目根目录执行 `python build_subscriber.py`。脚本创建独立环境 `build/venv`，安装 PyInstaller 和 Paho MQTT，将桌面订阅端 `subscriber.py` 打包成 `dist/IoT-Subscriber.exe`，随后自动初始化并关闭测试窗口。看到 `Verified` 表示启动检查通过。此过程无需 Docker。
+
+将 EXE 复制到目标 Windows 电脑即可使用，无需安装 Python。打开设置，填写代理主机 IP、端口 1883、用户名 `reader` 和对应密码。EXE 不内置账号文件，不要把包含发布端密码的整个账号文件发给订阅端。
+
 ## 日常启动
 
 适用于已部署本项目 Docker 容器的 Windows 电脑。新电脑先完成[首次安装与部署](#首次安装与部署)。下文命令使用 PowerShell，每个终端都从项目根目录运行，使用安装了依赖的同一个 Python 环境。
@@ -81,7 +101,7 @@ docker compose version
 Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias,IPAddress
 ```
 
-选择代理主机实际使用的 Wi-Fi 或以太网 IPv4。下面的 `192.168.1.101` 只是示例，必须替换。即使只在本机演示，当前部署脚本也需要一个本机已分配的非回环 IPv4。不要填 `127.0.0.1`、`0.0.0.0`、VPN 或虚拟网卡地址。
+选择代理主机实际使用的 Wi-Fi 或以太网 IPv4。下面的 `192.168.1.101` 只是示例，必须替换。仅本机演示时运行 `python broker/deploy.py`，省略 IP。不要填 `127.0.0.1`、`0.0.0.0`、VPN 或虚拟网卡地址。
 
 ```powershell
 python broker/deploy.py 192.168.1.101

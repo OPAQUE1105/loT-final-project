@@ -3,7 +3,7 @@
 設定環境變數後才執行，避免一般單元測試在沒有 Broker 的機器上失敗：
     IOT_TEST_MQTT=1
 可選擇設定 IOT_TEST_MQTT_HOST、IOT_TEST_MQTT_PORT。
-測試會呼叫 A 的 publisher.py --cli，以三個聯調樣例回放，再用 C 的
+測試會呼叫 A 的 python -m src.publisher --cli，以三個聯調樣例回放，再用 C 的
 MQTTReceiver 接收；請只對測試用途的 Broker 和暫存資料庫執行。
 """
 
@@ -16,7 +16,7 @@ import sys
 import time
 import unittest
 
-from processing import MQTTReceiver, ReadingStore
+from src.processor.processing import MQTTReceiver, ReadingStore
 from tests.helpers import PROJECT_ROOT, temporary_directory
 
 
@@ -82,7 +82,7 @@ class MosquittoIntegrationTests(unittest.TestCase):
         environment = os.environ.copy()
         environment["PYTHONIOENCODING"] = "utf-8"
         command = [
-            sys.executable, "-X", "utf8", str(PROJECT_ROOT / "publisher.py"),
+            sys.executable, "-X", "utf8", "-m", "src.publisher",
             "--cli", "--mode", mode, "--host", MQTT_HOST,
             "--port", str(MQTT_PORT), "--interval", "0",
         ]

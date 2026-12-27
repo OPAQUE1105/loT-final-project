@@ -2,18 +2,16 @@
 from bisect import bisect_left
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from pathlib import Path
-import sys
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
-from processing import MQTTReceiver, ReadingStore, StorageError, analyze_correlation, forecast_temperature
-from processing.forecast import METHOD_HOURLY, METHOD_LABELS
-from ui.charts import render
-from ui.common import COLORS, NAMES, SENSORS, Window, display_value
+from src.processor.processing import MQTTReceiver, analyze_correlation, forecast_temperature
+from src.processor.processing.forecast import METHOD_HOURLY, METHOD_LABELS
+from src.processor.charts import render
+from src.shared.desktop import COLORS, NAMES, SENSORS, ReaderWindow, display_value
 
 
 def date_range(first, last):
@@ -35,65 +33,92 @@ def query(store, mode, sensor, start, end, method=METHOD_HOURLY):
     return store.query(sensor, start, end)
 
 
-class ProcessorWindow(Window):
+class ProcessorWindow(ReaderWindow):
+    def build_header(self, root, title):
+        navy = "#192C48"
+        header = tk.Frame(root, bg=navy, padx=20, pady=14)
+        header.pack(fill="x")
+        tk.Label(header, text=title, bg=navy, fg="white",
+                 font=("Microsoft YaHei UI", 15, "bold")).pack(side="left")
+        ttk.Button(header, text="设置", style="Obs.TButton",
+                   command=self.open_settings).pack(side="right")
+        self.button = ttk.Button(header, text="连接", command=self.toggle, style="ObsPrimary.TButton")
+        self.button.pack(side="right", padx=8)
+        self.status = ttk.Label(header, text="未连接", style="ObsStatus.TLabel", wraplength=380)
+        self.status.pack(side="right", padx=6)
+
     def __init__(self, root, store):
         super().__init__(root, "环境数据分析")
-        root.geometry("960x720")
-        root.minsize(860, 620)
+        root.geometry("1080x720")
+        root.minsize(940, 640)
         self.store = store
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.job = None
         self.request = 0
-        cards = ttk.Frame(self.body)
+        cards = ttk.Frame(self.body, style="Obs.TFrame")
         cards.pack(fill="x", pady=(0, 12))
         self.cards = {}
         for sensor, name in NAMES.items():
-            card = ttk.LabelFrame(cards, text=name, padding=10)
+            card = ttk.Frame(cards, style="ObsCard.TFrame", padding=(16, 10))
+            ttk.Label(card, text=name, style="ObsCardMuted.TLabel").pack(anchor="w")
             card.pack(side="left", expand=True, fill="x", padx=3)
-            value = ttk.Label(card, text="—", font=("TkDefaultFont", 19, "bold"),
+            value = ttk.Label(card, text="—", style="ObsCard.TLabel", font=("Bahnschrift", 19, "bold"),
                               foreground=COLORS[sensor])
             value.pack(anchor="w")
-            stamp = ttk.Label(card, text="暂无记录")
+            stamp = ttk.Label(card, text="暂无记录", style="ObsCardMuted.TLabel")
             stamp.pack(anchor="w")
             self.cards[sensor] = value, stamp
         for row in store.latest_by_type().values():
             if row:
                 self.update_card(row, "已保存")
 
-        bar = ttk.Frame(self.body)
-        bar.pack(fill="x")
+        rail = ttk.Frame(self.body, style="ObsCard.TFrame", padding=14)
+        rail.pack(side="left", fill="y", padx=(3, 12))
+        panel = ttk.Frame(self.body, style="ObsCard.TFrame", padding=12)
+        panel.pack(side="right", expand=True, fill="both", padx=(0, 3))
         self.mode = tk.StringVar(value="history")
+        self.tabs = {}
+        ttk.Label(rail, text="分析视图", style="ObsCardMuted.TLabel").pack(anchor="w", pady=(0, 6))
         for key, label in (("history", "历史数据"), ("forecast", "温度预测"),
                            ("correlation", "温湿度关联")):
-            ttk.Radiobutton(bar, text=label, value=key, variable=self.mode,
-                            command=self.search).pack(side="left", padx=6)
-        self.sensor = ttk.Combobox(bar, values=list(SENSORS), state="readonly", width=8)
-        self.sensor.current(0)
-        self.sensor.pack(side="right")
-        self.sensor.bind("<<ComboboxSelected>>", self.search)
-        self.method = ttk.Combobox(bar, values=list(METHOD_LABELS.values()),
-                                   state="readonly", width=22)
-        self.method.set(METHOD_LABELS[METHOD_HOURLY])
-        self.method.bind("<<ComboboxSelected>>", self.search)
-        filters = ttk.Frame(self.body)
-        filters.pack(fill="x", pady=10)
+            button = ttk.Button(rail, text=label, command=lambda k=key: self.select_mode(k))
+            button.pack(fill="x", pady=3)
+            self.tabs[key] = button
+        ttk.Separator(rail).pack(fill="x", pady=14)
         self.first = tk.StringVar(value="2014-02-13")
         self.last = tk.StringVar(value="2014-06-08")
         for name, var in (("开始日期", self.first), ("结束日期（含）", self.last)):
-            ttk.Label(filters, text=name).pack(side="left")
-            entry = ttk.Entry(filters, textvariable=var, width=13)
-            entry.pack(side="left", padx=(5, 14))
+            ttk.Label(rail, text=name, style="ObsCardMuted.TLabel").pack(anchor="w")
+            entry = ttk.Entry(rail, textvariable=var, width=16, style="Obs.TEntry")
+            entry.pack(fill="x", pady=(3, 10))
             entry.bind("<Return>", self.search)
-        ttk.Button(filters, text="查询 / 刷新", command=self.search).pack(side="right")
-        self.summary = ttk.Label(self.body, wraplength=820)
-        self.summary.pack(anchor="w", pady=(0, 6))
+        ttk.Button(rail, text="查询 / 刷新", command=self.search,
+                   style="Obs.TButton").pack(fill="x", pady=4)
+        bar = ttk.Frame(panel, style="ObsCard.TFrame")
+        bar.pack(fill="x")
+        self.title = ttk.Label(bar, style="ObsTitle.TLabel")
+        self.title.pack(side="left")
+        self.sensor = ttk.Combobox(bar, values=list(SENSORS), state="readonly", width=8,
+                                   style="Obs.TCombobox")
+        self.sensor.current(0)
+        self.sensor.bind("<<ComboboxSelected>>", self.search)
+        self.method = ttk.Combobox(bar, values=list(METHOD_LABELS.values()),
+                                   state="readonly", width=24, style="Obs.TCombobox")
+        self.method.set(METHOD_LABELS[METHOD_HOURLY])
+        self.method.bind("<<ComboboxSelected>>", self.search)
+        self.summary = ttk.Label(panel, style="ObsCardMuted.TLabel", wraplength=630)
+        self.summary.pack(anchor="w", pady=(8, 6))
+        self.detail = ttk.Label(panel, style="ObsCard.TLabel", wraplength=630)
+        self.detail.pack(side="bottom", anchor="w")
         figure = Figure(figsize=(8, 3), dpi=100, layout="constrained")
         self.ax = figure.subplots()
-        self.canvas = FigureCanvasTkAgg(figure, master=self.body)
+        self.canvas = FigureCanvasTkAgg(figure, master=panel)
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
-        self.detail = ttk.Label(self.body)
-        self.detail.pack(anchor="w")
         self.canvas.mpl_connect("motion_notify_event", self.inspect_point)
+        self.search()
+
+    def select_mode(self, mode):
+        self.mode.set(mode)
         self.search()
 
     def inspect_point(self, event):
@@ -126,6 +151,9 @@ class ProcessorWindow(Window):
         if self.job:
             self.job.cancel()
         mode = self.mode.get()
+        self.title.configure(text=self.tabs[mode].cget("text"))
+        for key, tab in self.tabs.items():
+            tab.configure(style="ObsPrimary.TButton" if key == mode else "Obs.TButton")
         if mode == "history":
             self.sensor.pack(side="right")
         else:
@@ -175,17 +203,3 @@ class ProcessorWindow(Window):
     def close(self):
         self.worker.shutdown(wait=False, cancel_futures=True)
         super().close()
-
-
-if __name__ == "__main__":
-    root = tk.Tk()
-    db = Path(sys.executable).parent / "runtime/readings.db" if getattr(sys, "frozen", False) else None
-    try:
-        window = ProcessorWindow(root, ReadingStore(db))
-    except StorageError as exc:
-        messagebox.showerror("数据库打开失败", str(exc), parent=root)
-        root.destroy()
-    else:
-        if "--connect" in sys.argv:
-            root.after_idle(window.toggle)
-        root.mainloop()

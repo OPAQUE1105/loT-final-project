@@ -1,178 +1,16 @@
-"""回放课程提供的温度、湿度和气压数据。"""
-
-import argparse
-from dataclasses import dataclass, replace
-from datetime import datetime
-import json
-from math import isfinite
+"""数据文件回放控制台。"""
 import os
 from pathlib import Path
 from queue import Empty, Queue
-import sys
 from threading import Event, Thread
-from time import monotonic
-from uuid import uuid4
 
-from paho.mqtt import client as mqtt
-
-from mqtt_auth import local_account
-
-
-DATA_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent / "data"
-SENSORS = (
-    ("temperature.txt", "iot/temperature"),
-    ("humidity.txt", "iot/humidity"),
-    ("pressure.txt", "iot/pressure"),
-)
-SAMPLE_TIME = "2014-02-13T06:20:00"
-MODES = {"联调样例（三条）": "sample", "温度样例（一条）": "temperature", "完整数据": "all"}
-
-
-@dataclass(frozen=True)
-class Reading:
-    measured_at: datetime
-    timestamp: str
-    topic: str
-    value: str
-
-    def payload(self):
-        return json.dumps({self.timestamp: self.value}, separators=(",", ":"))
-
-
-def load_readings(directory, mode):
-    readings = []
-    missing = 0
-    sensors = SENSORS[:1] if mode == "temperature" else SENSORS
-    for filename, topic in sensors:
-        path = directory / filename
-        initial_count = len(readings)
-        try:
-            with path.open(encoding="utf-8-sig") as file:
-                for line_number, line in enumerate(file, 1):
-                    if not line.strip():
-                        continue
-                    try:
-                        records = json.loads(line)
-                        if not isinstance(records, dict):
-                            raise ValueError("每行应为一个 JSON 对象")
-                        for timestamp, value in records.items():
-                            if mode != "all" and timestamp != SAMPLE_TIME:
-                                continue
-                            if isinstance(value, str) and not value.strip():
-                                missing += 1
-                                continue
-                            measured_at = datetime.fromisoformat(timestamp)
-                            if measured_at.tzinfo is not None:
-                                raise ValueError("测量时间应与源数据一样省略时区")
-                            if not isinstance(value, str) or not isfinite(float(value)):
-                                raise ValueError(f"{timestamp} 的读数应为有效的数字字符串")
-                            readings.append(Reading(measured_at, timestamp, topic, value))
-                    except ValueError as error:
-                        raise ValueError(f"{filename} 第 {line_number} 行读取失败：{error}") from error
-        except (OSError, UnicodeError) as error:
-            raise ValueError(f"无法读取 {path}：{error}") from error
-        if len(readings) == initial_count:
-            raise ValueError(f"{filename} 没有可回放的读数" if mode == "all"
-                             else f"{filename} 找不到 {SAMPLE_TIME} 的联调样例")
-    readings.sort(key=lambda reading: reading.measured_at)
-    return readings, missing
-
-
-@dataclass(frozen=True)
-class ReplaySettings:
-    directory: Path
-    host: str
-    port: int
-    interval: float
-    mode: str
-    username: str
-    password: str
-
-    def with_local_account(self):
-        username, password = local_account(self.host, self.port, self.username, self.password, "publisher")
-        return replace(self, username=username, password=password)
-
-    def validate(self):
-        if not self.host:
-            raise ValueError("请填写 Broker 地址。")
-        if not 1 <= self.port <= 65535:
-            raise ValueError("端口应在 1 到 65535 之间。")
-        if not isfinite(self.interval) or self.interval < 0:
-            raise ValueError("发送间隔应为非负秒数。")
-        if self.password and not self.username:
-            raise ValueError("填写密码时也请填写用户名。")
-
-
-def replay(settings, stop, report):
-    settings.validate()
-    report("status", "正在读取数据…")
-    readings, missing = load_readings(settings.directory, settings.mode)
-    if stop.is_set():
-        return
-
-    report("status", f"正在连接 {settings.host}:{settings.port}…")
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
-                         client_id=f"iot-pub-{uuid4().hex[:12]}",
-                         reconnect_on_failure=False)
-    client.connect_timeout = 4.0
-    if settings.username:
-        client.username_pw_set(settings.username, settings.password)
-
-    connection_ready = Event()
-    connection_result = None
-
-    def on_connect(_client, _userdata, _flags, reason, _properties):
-        nonlocal connection_result
-        connection_result = reason
-        connection_ready.set()
-
-    client.on_connect = on_connect
-    try:
-        try:
-            client.connect(settings.host, settings.port)
-        except OSError as error:
-            raise RuntimeError(f"无法连接 {settings.host}:{settings.port}，请检查 Broker、地址和端口。") from error
-        client.loop_start()
-        deadline = monotonic() + client.connect_timeout
-        while not connection_ready.wait(0.1):
-            if stop.is_set():
-                return
-            if monotonic() >= deadline:
-                raise RuntimeError("等待 Broker 确认连接超时。")
-        if connection_result.is_failure:
-            raise RuntimeError(f"Broker 拒绝连接：{connection_result}")
-        status = f"已连接 {settings.host}:{settings.port}，共 {len(readings)} 条读数"
-        if missing:
-            status += f"，已跳过 {missing} 条空读数"
-        report("status", status)
-
-        total = len(readings)
-        for index, reading in enumerate(readings, 1):
-            if stop.is_set():
-                break
-            if not client.is_connected():
-                raise RuntimeError("Broker 连接已断开，请检查后重新开始。")
-            payload = reading.payload()
-            message = client.publish(reading.topic, payload, qos=1)
-            try:
-                message.wait_for_publish(timeout=4)
-            except RuntimeError as error:
-                raise RuntimeError(f"发送 {reading.topic} 失败：{error}") from error
-            if not message.is_published():
-                raise RuntimeError(f"Broker 未确认 {reading.topic} 的消息。")
-            report("reading", f"[{index}/{total}] {reading.topic} {payload}")
-            if index < total and stop.wait(settings.interval):
-                break
-    finally:
-        client.disconnect()
-        client.loop_stop()
+from src.publisher.replay import MODES, ReplaySettings, replay
 
 
 def open_window(args):
     import re
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
-    import webbrowser
 
     bg = "#0F1B29"
     surface = "#162638"
@@ -186,8 +24,8 @@ def open_window(args):
 
     root = tk.Tk()
     root.title("物联网数据发布端")
-    root.geometry("740x470")
-    root.minsize(660, 430)
+    root.geometry("790x540")
+    root.minsize(720, 500)
     root.configure(background=bg)
 
     style = ttk.Style(root)
@@ -216,7 +54,7 @@ def open_window(args):
     shell = tk.Frame(root, bg=bg, padx=18, pady=14)
     shell.pack(fill="both", expand=True)
 
-    # 顶部标题与网页入口
+    # 顶部标题与设置
     header = tk.Frame(shell, bg=bg)
     header.pack(fill="x", pady=(0, 12))
     title_box = tk.Frame(header, bg=bg)
@@ -289,9 +127,7 @@ def open_window(args):
             save_btn.state(["disabled"])
 
     ttk.Button(head_actions, text="设置", style="Pub.TButton",
-               command=open_settings).pack(side="left", padx=(0, 8))
-    ttk.Button(head_actions, text="打开网页发布端 ↗", style="Pub.TButton",
-               command=lambda: webbrowser.open("http://127.0.0.1:8765/publisher")).pack(side="left")
+               command=open_settings).pack(side="left")
 
     def make_card(parent, title_text):
         card = tk.Frame(parent, bg=surface, highlightthickness=1,
@@ -309,6 +145,17 @@ def open_window(args):
         "用户名": tk.StringVar(value=os.getenv("MQTT_USERNAME", "")),
         "密码": tk.StringVar(value=os.getenv("MQTT_PASSWORD", "")),
     }
+
+    endpoint = tk.StringVar()
+
+    def show_endpoint(*_):
+        endpoint.set(f"{entries['Broker 地址'].get()}:{entries['端口'].get()}")
+
+    for key in ("Broker 地址", "端口"):
+        entries[key].trace_add("write", show_endpoint)
+    show_endpoint()
+    tk.Label(head_actions, textvariable=endpoint, bg=bg, fg=muted,
+             font=("Consolas", 10), wraplength=245).pack(side="left", padx=12)
 
     # 卡片 1：回放控制
     data_card = make_card(shell, "回放控制")
@@ -367,6 +214,11 @@ def open_window(args):
     active = False
     closing = False
 
+    def lock_controls(locked):
+        for control in data_grid.winfo_children():
+            if isinstance(control, (ttk.Entry, ttk.Button)):
+                control.state(["disabled" if locked else "!disabled"])
+
     def start():
         nonlocal active
         values = {label: variable.get() for label, variable in entries.items()}
@@ -382,6 +234,7 @@ def open_window(args):
             return
         stop.clear()
         active = True
+        lock_controls(True)
         start_button.state(["disabled"])
         stop_button.state(["!disabled"])
         progress_bar.configure(value=0)
@@ -422,6 +275,7 @@ def open_window(args):
                     if closing:
                         root.destroy()
                         return
+                    lock_controls(False)
                     start_button.state(["!disabled"])
                     stop_button.state(["disabled"])
                     status.set(text)
@@ -448,38 +302,3 @@ def open_window(args):
     root.protocol("WM_DELETE_WINDOW", close_window)
     root.after(70, update_window)
     root.mainloop()
-
-
-def main():
-    parser = argparse.ArgumentParser(description="回放温度、湿度和气压 MQTT 数据")
-    parser.add_argument("--cli", action="store_true", help="在命令行运行")
-    parser.add_argument("--web", action="store_true", help="启动本机网页版并自动在浏览器打开")
-    parser.add_argument("--data-dir", type=Path, default=DATA_DIR, help="数据目录")
-    parser.add_argument("--host", default="127.0.0.1", help="Broker 地址")
-    parser.add_argument("--port", type=int, default=1883, help="Broker 端口")
-    parser.add_argument("--interval", type=float, default=0.5, help="每条消息间隔秒数")
-    parser.add_argument("--mode", choices=MODES.values(), default="sample", help="回放方式")
-    args = parser.parse_args()
-    if args.web:
-        import web_server
-        return web_server.main(["--open"])
-    if not args.cli:
-        open_window(args)
-        return 0
-
-    settings = ReplaySettings(args.data_dir, args.host, args.port, args.interval, args.mode,
-                              os.getenv("MQTT_USERNAME", ""), os.getenv("MQTT_PASSWORD", ""))
-    try:
-        replay(settings.with_local_account(), Event(), lambda _kind, text: print(text, flush=True))
-    except KeyboardInterrupt:
-        print("已停止，连接已断开。")
-        return 130
-    except (ValueError, RuntimeError, OSError) as error:
-        print(f"回放失败：{error}", file=sys.stderr)
-        return 1
-    print("回放完成，连接已断开。")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

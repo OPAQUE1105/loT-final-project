@@ -6,16 +6,16 @@ from unittest.mock import Mock, patch
 
 from matplotlib.figure import Figure
 
-from processing import ReadingStore
-from processor import date_range, query
-from subscriber import Subscriber
+from src.processor.processing import ReadingStore
+from src.processor.ui import date_range, query
+from src.subscriber.client import Subscriber
 from tests.helpers import temporary_directory
-from ui.charts import render
+from src.processor.charts import render
 
 
 class SubscriptionTests(unittest.TestCase):
     def setUp(self):
-        factory = patch("subscriber.mqtt.Client")
+        factory = patch("src.subscriber.client.mqtt.Client")
         client = factory.start().return_value
         self.addCleanup(factory.stop)
         client.subscribe.side_effect = [(0, 1), (0, 2), (0, 3)]
@@ -23,6 +23,17 @@ class SubscriptionTests(unittest.TestCase):
         self.sub = Subscriber("iot/temperature", "localhost", 1883, "", "", Mock(), Mock(), Mock())
         self.ok = SimpleNamespace(is_failure=False)
         self.sub.connected(client, None, None, self.ok, None)
+
+    def test_auth_failure_survives_disconnect(self):
+        client = self.sub.client
+        for code in (134, 135):
+            self.sub.status.reset_mock()
+            self.sub.connected(client, None, None, SimpleNamespace(is_failure=True, value=code), None)
+            self.sub.disconnected(client, None, None, None, None)
+            self.sub.status.assert_called_once()
+            self.assertEqual(self.sub.status.call_args.args[0], "error")
+            self.assertTrue(self.sub.auth_failed)
+            self.assertFalse(self.sub.online)
 
     def test_switch_and_reconnect(self):
         sub = self.sub

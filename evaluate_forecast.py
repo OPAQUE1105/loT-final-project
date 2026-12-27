@@ -2,9 +2,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from processing.forecast import METHOD_LABELS, error_metrics, forecast_temperature
-from processing.storage import Reading, ReadingStore
-from publisher import DATA_DIR, load_readings
+from src.processor.processing.forecast import METHOD_LABELS, error_metrics, forecast_temperature
+from src.processor.processing.storage import Reading, ReadingStore
+from src.publisher.replay import DATA_DIR, load_readings
 
 
 def compare(store, start, end):

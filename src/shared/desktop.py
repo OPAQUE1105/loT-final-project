@@ -3,10 +3,9 @@ import os
 from queue import Empty, Queue
 import tkinter as tk
 from tkinter import ttk
-import webbrowser
 
-from mqtt_auth import local_account
-from processing import UNITS
+from src.shared.mqtt_auth import local_account
+from src.shared.protocol import UNITS
 
 NAMES = {"temperature": "温度", "humidity": "湿度", "pressure": "气压"}
 SENSORS = {label: key for key, label in NAMES.items()}
@@ -102,10 +101,14 @@ def apply_observatory_style(root):
     return style
 
 
-class Window:
-    def __init__(self, root, title, web_url="http://127.0.0.1:8765"):
+class ReaderWindow:
+    """管理连接设置、接收线程与主线程之间的事件。"""
+
+    def build_header(self, root, title):
+        raise NotImplementedError
+
+    def __init__(self, root, title):
         self.root = root
-        self.web_url = web_url
         root.title(title)
         root.minsize(860, 560)
         apply_observatory_style(root)
@@ -120,29 +123,7 @@ class Window:
             "password": tk.StringVar(value=os.getenv("MQTT_PASSWORD", "")),
         }
 
-        # 顶栏放在外层容器，保证 self.body 纯净可供子类自由 pack。
-        header_card = tk.Frame(root, bg=PALETTE["surface"], bd=0,
-                               highlightthickness=1, highlightbackground=PALETTE["border"])
-        header_card.pack(fill="x", padx=14, pady=(12, 0))
-
-        heading = tk.Frame(header_card, bg=PALETTE["surface"], padx=16, pady=12)
-        heading.pack(fill="x")
-
-        title_box = tk.Frame(heading, bg=PALETTE["surface"])
-        title_box.pack(side="left")
-        ttk.Label(title_box, text=title, style="ObsTitle.TLabel").pack(anchor="w")
-
-        right_head = tk.Frame(heading, bg=PALETTE["surface"])
-        right_head.pack(side="right")
-        self.status = ttk.Label(right_head, text="未连接", style="ObsStatus.TLabel")
-        self.status.pack(side="left", padx=(0, 8))
-        self.button = ttk.Button(right_head, text="连接", command=self.toggle, style="ObsPrimary.TButton")
-        self.button.pack(side="left", padx=(0, 6))
-        self.settings_button = ttk.Button(right_head, text="设置", style="Obs.TButton",
-                                          command=self.open_settings)
-        self.settings_button.pack(side="left", padx=(0, 6))
-        ttk.Button(right_head, text="网页端 ↗", style="Obs.TButton",
-                   command=lambda: webbrowser.open(self.web_url)).pack(side="left")
+        self.build_header(root, title)
 
         self.body = ttk.Frame(root, padding=(14, 10, 14, 14), style="Obs.TFrame")
         self.body.pack(fill="both", expand=True)
@@ -179,7 +160,8 @@ class Window:
             if locked:
                 entry.configure(state="disabled")
 
-        hint_text = "请先断开连接后再修改设置" if locked else "本机 127.0.0.1:1883 留空账号密码可自动使用项目只读账号。"
+        hint_text = ("请先断开连接后再修改设置" if locked else
+                     "本机 127.0.0.1:1883 有项目账号文件时可留空。其他电脑请填服务器 IP、reader 和对应密码。")
         msg_var = tk.StringVar(value=hint_text)
         msg_label = tk.Label(frame, textvariable=msg_var, bg=PALETTE["surface"],
                              fg=PALETTE["muted"], font=("Microsoft YaHei UI", 8),
@@ -193,7 +175,7 @@ class Window:
                 msg_label.configure(fg=PALETTE["error"])
                 return
             password = draft["password"].get()
-            username = draft["username"].get()
+            username = draft["username"].get().strip()
             if password and not username:
                 msg_var.set("填写密码时请同时填写用户名。")
                 msg_label.configure(fg=PALETTE["error"])
@@ -271,6 +253,8 @@ class Window:
                 continue
             if kind == "status":
                 state, detail = payload
+                if state == "error" and getattr(self.receiver, "auth_failed", False):
+                    self.toggle()
                 fg = {"connected": PALETTE["ok"], "error": PALETTE["error"]}.get(state, PALETTE["muted"])
                 bg = {"connected": PALETTE["ok_soft"], "error": PALETTE["error_soft"]}.get(state, PALETTE["surface_2"])
                 self.status.configure(text=detail, foreground=fg, background=bg)

@@ -5,8 +5,8 @@ from pathlib import Path
 import unittest
 
 from tests.helpers import temporary_directory
-from processing.correlation import analyze_correlation, pearson_correlation
-from processing.storage import ReadingStore
+from src.processor.processing.correlation import analyze_correlation, pearson_correlation
+from src.processor.processing.storage import ReadingStore
 
 
 class PearsonTests(unittest.TestCase):

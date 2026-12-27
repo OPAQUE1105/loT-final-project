@@ -5,8 +5,8 @@ from pathlib import Path
 import unittest
 
 from tests.helpers import temporary_directory
-from processing.forecast import forecast_temperature
-from processing.storage import ReadingStore
+from src.processor.processing.forecast import forecast_temperature
+from src.processor.processing.storage import ReadingStore
 
 
 class ForecastTests(unittest.TestCase):

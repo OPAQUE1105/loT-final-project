@@ -20,7 +20,7 @@ def main():
     subprocess.run([python, "-m", "PyInstaller", "--noconfirm", "--clean",
                     "--onefile", "--windowed", "--noupx", "--name", output.stem,
                     "--specpath", "build", "--workpath", "build/pyinstaller",
-                    "--distpath", "dist", "subscriber.py"], cwd=ROOT, check=True)
+                    "--distpath", "dist", "--paths", str(ROOT), "src/subscriber/__main__.py"], cwd=ROOT, check=True)
     subprocess.run([output, "--smoke-test"], cwd=output.parent, timeout=30, check=True)
     print(f"Verified: {output}")
 

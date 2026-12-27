@@ -3,8 +3,8 @@ from datetime import datetime
 
 from matplotlib import dates, font_manager, rcParams
 
-from processing import UNITS
-from ui.common import COLORS, NAMES
+from src.processor.processing import UNITS
+from src.shared.desktop import COLORS, NAMES
 
 available = {font.name for font in font_manager.fontManager.ttflist}
 for family in ("Microsoft YaHei", "PingFang SC", "Heiti SC", "SimHei", "Noto Sans CJK SC", "Songti SC"):

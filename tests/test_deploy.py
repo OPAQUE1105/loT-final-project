@@ -4,7 +4,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from broker import deploy as broker
+from src.broker import deploy as broker
 import deploy
 from tests.helpers import temporary_directory
 
@@ -30,14 +30,22 @@ class DeploymentTests(unittest.TestCase):
 
     def test_lan_deployment_passes_address_and_verifies_login(self):
         with patch.object(sys, "argv", ["deploy.py", "--lan-ip", "192.0.2.3"]), \
-                patch("broker.deploy.socket.socket"), patch("subprocess.run") as run:
+                patch("src.broker.deploy.socket.socket"), patch("subprocess.run") as run:
             deploy.main()
             commands = [call.args[0] for call in run.call_args_list]
-            self.assertEqual(commands[-2][1:], ("broker/deploy.py", "192.0.2.3"))
+            self.assertEqual(commands[-2][1:], ("src/broker/deploy.py", "192.0.2.3"))
             self.assertIn("verify_broker()", commands[-1][-1])
 
+    def test_start_launches_three_desktop_apps(self):
+        with patch.object(sys, "argv", ["deploy.py", "--start"]), \
+                patch("subprocess.run"), patch("subprocess.Popen") as launch:
+            launch.return_value.wait.return_value = 0
+            deploy.main()
+            self.assertEqual([call.args[0][1:] for call in launch.call_args_list],
+                             [["-m", "src.publisher"], ["-m", "src.subscriber"], ["-m", "src.processor", "--connect"]])
+
     def test_verifies_both_roles(self):
-        with patch("mqtt_auth.local_account", side_effect=lambda *args: (args[-1], "test")), \
-                patch("web_server.check_subscriber_connection") as check:
+        with patch("src.shared.mqtt_auth.local_account", side_effect=lambda *args: (args[-1], "test")), \
+                patch("src.shared.mqtt_check.check_subscriber_connection") as check:
             deploy.verify_broker()
             self.assertEqual([c.args[0]["username"] for c in check.call_args_list], ["reader", "publisher"])

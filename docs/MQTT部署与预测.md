@@ -7,9 +7,9 @@
 ```powershell
 ipconfig
 python -m pip install -r requirements.txt
-python broker/deploy.py 192.168.1.101
+python src/broker/deploy.py 192.168.1.101
 docker logs --tail 15 iot-weather-broker-1
-python broker/verify.py 192.168.1.101
+python src/broker/verify.py 192.168.1.101
 ```
 
 脚本生成随机密码，将密码哈希挂载给 Mosquitto，仅映射本机回环和指定网卡的 TCP 1883。测试会向三个真实主题发送两轮样例，请在正式采集前运行。客户端收到 6 条消息，测试数据库按类型和时间去重后应保留 3 条。
@@ -33,10 +33,9 @@ Test-NetConnection 192.168.1.101 -Port 1883
 New-NetFirewallRule -DisplayName "IoT Weather MQTT" -Direction Inbound -Protocol TCP -LocalPort 1883 -LocalAddress 192.168.1.101 -RemoteAddress 192.168.1.102,192.168.1.103 -Profile Private -Action Allow
 ```
 
-1. 订阅机启动 `python subscriber.py`，选择温度并连接。处理机启动 `python processor.py`，连接并等待订阅成功。
-2. 发布机启动 `python publisher.py`，连接相同代理，选择三条样例回放。订阅端应收到 3 ℃，处理端同时显示 3 ℃、93 %RH、989 hPa。切换主题再次发送，验证筛选和去重。
+1. 订阅机启动 `python -m src.subscriber`，选择温度并连接。处理机启动 `python -m src.processor`，连接并等待订阅成功。
+2. 发布机启动 `python -m src.publisher`，连接相同代理，选择三条样例回放。订阅端应收到 3 ℃，处理端同时显示 3 ℃、93 %RH、989 hPa。切换主题再次发送，验证筛选和去重。
 3. 发布完整数据后，在处理端选择温度预测，查询 2014-02-13 至 2014-06-08。关闭再打开处理端，确认本机 SQLite 历史仍在。
-4. 网页可在各客户端分别启动 `python web_server.py --open`。设置中明确选择“外部 MQTT Broker”，连接本机 127.0.0.1:1883 时用户名、密码都留空即可自动读取项目账号。其他主机需手动填写，刷新后需重新输入密码。自动模式可能回退到进程内总线，无法用于跨机验收。Web 服务保持本机监听。
 
 ## 3. 复算预测效果
 

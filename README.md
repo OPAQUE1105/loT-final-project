@@ -196,7 +196,7 @@ New-NetFirewallRule -DisplayName "IoT Weather MQTT" -Direction Inbound -Protocol
 | `python -m src.publisher` | 默认打开桌面窗口。加 `--cli` 使用命令行回放 |
 | 发布端 MQTT | `--host 127.0.0.1 --port 1883` 指定 MQTT 代理。远端命令行认证使用当前终端的 `MQTT_USERNAME` 和 `MQTT_PASSWORD` |
 | 发布端回放 | `--data-dir .\data` 指定数据目录，默认读取程序旁的 `data`。`--mode sample` 发三条，`temperature` 仅发一条温度，`all` 完整回放。`--interval 0.5` 单位为秒，设为 0 时不额外等待 |
-| `python -m src.subscriber` | 桌面单主题订阅，默认温度，可切换湿度和气压，连接参数在「设置」修改 |
+| `python -m src.subscriber` | 桌面订阅，默认温度，可同时勾选温度、湿度和气压，至少保留一个主题，连接参数在「设置」修改 |
 | `python -m src.processor` | 桌面分析窗口，默认手动连接。加 `--connect` 启动时尝试连接。查看本地历史无需在线 |
 | `python -m src.processor.processing.receiver` | 无界面接收器，支持 `--host`、`--port`、`--db`、`--username`、`--password`。默认 `127.0.0.1:1883`、`runtime/readings.db`、空账号。该入口不自动读取本机密码，参数可能在进程列表中可见，日常使用建议启动处理窗口 |
 
@@ -215,6 +215,8 @@ python -m src.publisher --cli --data-dir .\data --mode sample --interval 0.5
 | `data/temperature.txt` | `iot/temperature` | 3 ℃ | 8,207 |
 | `data/humidity.txt` | `iot/humidity` | 93 %RH | 8,207 |
 | `data/pressure.txt` | `iot/pressure` | 989 hPa | 8,203 |
+
+数据处理端的「相关性」视图用条形图显示温度与湿度、温度与气压、湿度与气压的 Pearson 相关系数。原始读数按测量时间精确配对，小时、天、月按各自周期均值配对。每组独立跳过缺失时间，n 为有效配对数。少于两对显示“样本不足”，任一序列恒定显示“无变化”。可用完整回放并切换至原始读数观察变化。
 
 输入文件使用 UTF-8，每个非空行是一个 JSON 对象，键为无时区的 ISO 测量时间，值为数字字符串。完整回放按时间排序，跳过 49 条空值，共 24,617 条。发布端使用 QoS 1，每条消息包含一个读数。样例模式查找固定时间 `2014-02-13T06:20:00`，自定义文件没有该时间时请选择完整回放。
 
@@ -267,7 +269,7 @@ docker stop iot-weather-broker-1
 | `No such container` 或 Docker 连接失败 | 打开 Docker Desktop，检查 `docker version` 和 `docker ps -a`。从未创建容器时执行首次部署 |
 | `Not authorized` 或 `not authorised` | 查看 `docker logs --tail 30 iot-weather-broker-1`。同机确认使用 `127.0.0.1:1883`、本地账号文件存在、两栏留空、无错误环境变量。跨机核对账号角色和密码。若已修改代码，检查旧服务是否仍在监听 |
 | 订阅端有消息，处理端无数据 | 确认三个窗口的代理地址和端口一致，处理端在发布前已连接并完成订阅 |
-| 三条样例只收到一条 | 普通订阅端只监听当前主题。处理端同时订阅三个主题，检查三张数据卡片 |
+| 三条样例只收到一条 | 订阅端默认只勾选温度。勾选三个主题并等待订阅确认后重新回放。处理端同时订阅三个主题，检查三张数据卡片 |
 | 发布端显示「回放完成，MQTT 连接已断开」 | 正常结束。核对发送条数和接收结果即可 |
 | 预测提示样本不足或图表为空 | 三条样例只有一个时刻。选择完整回放并等待连续两个周期的数据 |
 | 找不到模块、窗口打不开 | 核对 `python -c "import sys; print(sys.executable)"`，在相同环境安装依赖，用 `python -m tkinter` 检查图形支持 |
@@ -327,7 +329,7 @@ flowchart LR
 
 ### B · 订阅端界面与数据处理界面
 
-1. 做独立的订阅端界面，至少有地址、端口、连接状态、主题选择和消息列表。切换主题时取消旧主题订阅。新收到的记录显示主题、时间、数值和单位。
+1. 做独立的订阅端界面，至少有地址、端口、连接状态、主题选择和消息列表。在线勾选时只增删变化的主题，取消勾选会移除该主题的列表记录和趋势，其他主题不受影响。新收到的记录显示主题、时间、数值和单位。
 2. 与 C 测试两个客户端同时订阅。订阅端和数据处理端各用自己的 MQTT 客户端 ID，也要与 A 的发布端区分。
 3. 做数据处理端界面，显示连接状态和最近收到的读数，支持按数据类型和日期范围查历史。
 4. 用 C 的样例先做历史折线图、真实值与预测值对比图，标明坐标、单位和图例。正式联调时换用 C 的接口。
@@ -389,7 +391,7 @@ flowchart LR
 | 目录 | 职责 |
 |---|---|
 | `src/publisher/` | `ui.py` 控制回放，`replay.py` 读取数据并发布 |
-| `src/subscriber/` | `ui.py` 展示最近 60 条趋势和最近 1000 条消息，`client.py` 负责单主题订阅 |
+| `src/subscriber/` | `ui.py` 按主题分别展示最近 60 条趋势，合并显示最近 1000 条消息。`client.py` 负责多主题订阅和重连 |
 | `src/processor/` | `ui.py` 提供分析侧栏，`charts.py` 绘图，`processing/` 负责接收、入库、三类读数预测 |
 | `src/broker/` | Mosquitto 配置、权限表、部署和验证脚本 |
 | `src/shared/` | 传感器协议、MQTT 认证与连接检查、桌面端通用组件 |

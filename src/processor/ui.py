@@ -15,6 +15,7 @@ from src.processor.processing.periods import (
     PERIODS, FORMATS, MODELS, advance, aggregate, forecast_periods, period_start,
 )
 from src.processor.charts import render
+from src.processor.processing.correlation import pairwise_correlations
 from src.shared.desktop import COLORS, NAMES, SENSORS, ReaderWindow, display_value
 
 
@@ -30,6 +31,9 @@ def date_range(first, last):
 
 
 def query(store, mode, sensor, start, end, method=METHOD_ADAPTIVE, unit=None):
+    if mode == "correlation":
+        series = {key: query(store, "history", key, start, end, unit=unit) for key in NAMES}
+        return pairwise_correlations(series)
     if unit and mode == "forecast":
         if unit != "hour" and method not in MODELS:
             method = next(iter(MODELS))
@@ -84,6 +88,7 @@ class ProcessorWindow(ReaderWindow):
             value.pack(anchor="w")
             stamp = ttk.Label(card, text="暂无记录", style="ObsCardMuted.TLabel")
             stamp.pack(anchor="w")
+            stamp.configure(wraplength=255)
             self.cards[sensor] = value, stamp
         self.refresh_timer = None
         self.latest_dates = {}
@@ -100,12 +105,12 @@ class ProcessorWindow(ReaderWindow):
         self.mode = tk.StringVar(value="history")
         self.tabs = {}
         ttk.Label(rail, text="分析视图", style="ObsCardMuted.TLabel").pack(anchor="w", pady=(0, 6))
-        for key, label in (("history", "历史数据"), ("forecast", "预测")):
+        for key, label in (("history", "历史数据"), ("forecast", "预测"), ("correlation", "相关性")):
             button = ttk.Button(rail, text=label, command=lambda k=key: self.select_mode(k))
             button.pack(fill="x", pady=3)
             self.tabs[key] = button
         ttk.Separator(rail).pack(fill="x", pady=14)
-        ttk.Label(rail, text="横坐标单位", style="ObsCardMuted.TLabel").pack(anchor="w")
+        ttk.Label(rail, text="时间单位", style="ObsCardMuted.TLabel").pack(anchor="w")
         self.scale = ttk.Combobox(rail, values=list(PERIODS.values()) + ["原始读数"],
                                   state="readonly", width=14, style="Obs.TCombobox")
         self.scale.current(0)
@@ -160,6 +165,10 @@ class ProcessorWindow(ReaderWindow):
         for entry in self.date_entries:
             entry.configure(state="readonly" if self.follow.get() else "normal")
         if self.follow.get():
+            if self.mode.get() == "correlation":
+                self.first.set(min(self.first_dates.values(), default=date.today()).isoformat())
+                self.last.set(max(self.latest_dates.values(), default=date.today()).isoformat())
+                return
             last = self.latest_dates.get(sensor, date.today())
             self.first.set(self.first_dates.get(sensor, last).isoformat())
             self.last.set(last.isoformat())
@@ -176,7 +185,7 @@ class ProcessorWindow(ReaderWindow):
         self.search()
 
     def inspect_point(self, event):
-        if event.inaxes != self.ax or not self.ax.lines or event.xdata is None:
+        if self.mode.get() == "correlation" or event.inaxes != self.ax or not self.ax.lines or event.xdata is None:
             return
         line = self.ax.lines[0]
         times = line.get_xdata(orig=False)
@@ -226,7 +235,12 @@ class ProcessorWindow(ReaderWindow):
             self.method.configure(values=list(methods.values()))
             self.method.current(0)
         sensor = SENSORS[self.sensor.get()]
-        self.title.configure(text=f"{self.tabs[mode].cget('text')} · {NAMES[sensor]}")
+        if mode == "correlation":
+            self.sensor.pack_forget()
+            self.title.configure(text="相关性 · Pearson 相关系数")
+        else:
+            self.sensor.pack(side="right", padx=(8, 0))
+            self.title.configure(text=f"{self.tabs[mode].cget('text')} · {NAMES[sensor]}")
         for key, tab in self.tabs.items():
             tab.configure(style="ObsPrimary.TButton" if key == mode else "Obs.TButton")
         if mode == "forecast":
@@ -262,7 +276,8 @@ class ProcessorWindow(ReaderWindow):
             self.update_card(payload, "收到")
             day = payload["timestamp"][:10]
             in_range = self.follow.get() or self.first.get() <= day <= self.last.get()
-            if (in_range and payload["type"] == SENSORS[self.sensor.get()] and self.refresh_timer is None
+            if (in_range and (self.mode.get() == "correlation" or payload["type"] == SENSORS[self.sensor.get()])
+                    and self.refresh_timer is None
                     and self.edit_timer is None):
                 self.refresh_timer = self.root.after(500, self.refresh_readings)
             return
@@ -288,7 +303,7 @@ class ProcessorWindow(ReaderWindow):
                 self.ax.text(0.5, 0.5, hint, ha="center", va="center",
                              transform=self.ax.transAxes, color="#566E85")
             last = date.fromisoformat(end[:10]) - timedelta(days=1)
-            if unit and self.ax.has_data():
+            if mode != "correlation" and unit and self.ax.has_data():
                 summary += "    均值随接收更新"
             self.summary.configure(text=f"{start[:10]} 至 {last}    {summary}")
             if not self.ax.has_data():

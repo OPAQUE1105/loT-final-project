@@ -49,18 +49,36 @@ class DesktopTests(unittest.TestCase):
             for timer in self.root.tk.call("after", "info"):
                 self.root.after_cancel(timer)
 
-    def test_topic_change_resets_trend(self):
+    def test_multiple_topics_and_independent_trends(self):
         window = SubscriberWindow(self.root)
         self.addCleanup(self.root.after_cancel, window.timer)
         for row in self.rows:
             window.handle_event("reading", row)
-        self.assertEqual(list(window.samples), [3.0])
-        window.choice.current(1)
-        window.change()
+        self.assertEqual(list(window.cards["temperature"].samples), [3.0])
+        window.checks["temperature"].invoke()
+        self.assertEqual(window.topics, ("iot/temperature",))
+        window.checks["humidity"].invoke()
+        window.checks["pressure"].invoke()
+        for row in self.rows:
+            window.handle_event("reading", row)
+        self.assertEqual(window.count, 4)
+        self.assertEqual(window.table["columns"], ("time", "topic", "value", "unit"))
+        for item in window.table.get_children():
+            self.assertEqual(len(window.table.item(item, "values")), 4)
+        self.assertEqual(list(window.cards["temperature"].samples), [3.0, 3.0])
+        self.assertEqual(list(window.cards["pressure"].samples), [989.0])
+        self.assertEqual({window.table.set(i, "topic") for i in window.table.get_children()},
+                         set(window.topics))
+        window.checks["temperature"].invoke()
+        window.checks["pressure"].invoke()
+        self.assertEqual(window.count, 1)
+        self.assertEqual(len(window.table.get_children()), 1)
+        self.assertFalse(window.cards["temperature"].samples)
+        window.clear()
         self.assertEqual(window.count, 0)
         for row in self.rows:
             window.handle_event("reading", row)
-        self.assertEqual(list(window.samples), [93.0])
+        self.assertEqual(list(window.cards["humidity"].samples), [93.0])
         self.assertEqual(len(window.table.get_children()), 1)
 
     def test_processor_views(self):
@@ -69,7 +87,15 @@ class DesktopTests(unittest.TestCase):
             store.save_many(self.rows)
             window = ProcessorWindow(self.root, store)
             try:
-                self.assertEqual(list(window.tabs), ["history", "forecast"])
+                self.assertEqual(list(window.tabs), ["history", "forecast", "correlation"])
+                window.select_mode("correlation")
+                window.job.result(timeout=5)
+                deadline = monotonic() + 3
+                while "Pearson" not in window.ax.get_xlabel() and monotonic() < deadline:
+                    self.root.update()
+                    sleep(0.01)
+                self.assertFalse(window.sensor.winfo_manager())
+                self.assertEqual([text.get_text() for text in window.ax.texts], ["样本不足"] * 3)
                 for mode in ("history", "forecast"):
                     window.tabs[mode].invoke()
                     window.job.result(timeout=5)

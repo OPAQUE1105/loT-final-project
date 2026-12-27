@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from src.shared.protocol import TYPE_TO_TOPIC
-from src.shared.desktop import CHANNEL_SOFT, COLORS, NAMES, PALETTE, SENSORS, ReaderWindow, display_value
+from src.shared.desktop import CHANNEL_SOFT, COLORS, NAMES, PALETTE, ReaderWindow, display_value
 from src.subscriber.client import Subscriber
 
 
@@ -24,7 +24,7 @@ class SubscriberWindow(ReaderWindow):
 
         right_head = tk.Frame(heading, bg=PALETTE["surface"])
         right_head.pack(side="right")
-        self.status = ttk.Label(right_head, text="未连接", style="ObsStatus.TLabel")
+        self.status = ttk.Label(right_head, text="未连接", wraplength=380, style="ObsStatus.TLabel")
         self.status.pack(side="left", padx=(0, 8))
         self.button = ttk.Button(right_head, text="连接", command=self.toggle, style="ObsPrimary.TButton")
         self.button.pack(side="left", padx=(0, 6))
@@ -40,48 +40,24 @@ class SubscriberWindow(ReaderWindow):
                        highlightthickness=1, highlightbackground=PALETTE["border"])
         bar.pack(fill="x", pady=(0, 10))
         ttk.Label(bar, text="订阅主题", style="ObsCardMuted.TLabel").pack(side="left")
-        self.choice = ttk.Combobox(bar, values=list(SENSORS), state="readonly", width=10,
-                                   style="Obs.TCombobox")
-        self.choice.current(0)
-        self.choice.pack(side="left", padx=(8, 10))
-        self.choice.bind("<<ComboboxSelected>>", self.change)
-        self.topic_label = tk.Label(bar, text="", font=("Consolas", 10, "bold"),
-                                    padx=10, pady=3)
-        self.topic_label.pack(side="left")
+        self.selected = {}
+        self.checks = {}
+        for sensor, name in NAMES.items():
+            selected = tk.BooleanVar(value=sensor == "temperature")
+            check = ttk.Checkbutton(bar, text=name, variable=selected, command=self.change)
+            check.pack(side="left", padx=(12, 0))
+            self.selected[sensor] = selected
+            self.checks[sensor] = check
         ttk.Button(bar, text="清空列表", command=self.clear, style="Obs.TButton").pack(side="right")
+        self.count_label = ttk.Label(bar, style="ObsCardMuted.TLabel")
+        self.count_label.pack(side="right", padx=12)
 
-        hero = tk.Frame(self.body, bg=PALETTE["surface"],
-                        highlightthickness=1, highlightbackground=PALETTE["border"])
-        hero.pack(fill="x", pady=(0, 10))
-        self.accent_bar = tk.Frame(hero, bg=COLORS["temperature"], height=4)
-        self.accent_bar.pack(fill="x")
-        hero_inner = tk.Frame(hero, bg=PALETTE["surface"], padx=16, pady=12)
-        hero_inner.pack(fill="x")
-
-        left = tk.Frame(hero_inner, bg=PALETTE["surface"])
-        left.pack(side="left")
-        self.hero_caption = tk.Label(left, text="最新温度读数", bg=PALETTE["surface"],
-                                     fg=PALETTE["muted"], font=("Microsoft YaHei UI", 9, "bold"))
-        self.hero_caption.pack(anchor="w")
-        self.latest = tk.Label(left, text="等待读数…", bg=PALETTE["surface"],
-                               fg=COLORS["temperature"],
-                               font=("Bahnschrift", 26, "bold"))
-        self.latest.pack(anchor="w", pady=(2, 0))
-
-        right = tk.Frame(hero_inner, bg=PALETTE["surface"])
-        right.pack(side="right", anchor="s")
-        self.stamp_badge = tk.Label(right, text="尚未收到消息", bg=PALETTE["surface_2"],
-                                    fg=PALETTE["ink"], font=("Consolas", 9),
-                                    padx=10, pady=4)
-        self.stamp_badge.pack(anchor="e")
-        self.count_label = tk.Label(right, text="已接收 0 条", bg=PALETTE["surface"],
-                                    fg=PALETTE["muted"], font=("Microsoft YaHei UI", 9))
-        self.count_label.pack(anchor="e", pady=(6, 0))
-
-        self.samples = deque(maxlen=60)
-        self.trend = tk.Canvas(hero_inner, height=58, width=200, bg="white", highlightthickness=0)
-        self.trend.pack(side="left", fill="x", expand=True, padx=16)
-        self.trend.bind("<Configure>", self.draw_trend)
+        cards = tk.Frame(self.body, bg=PALETTE["bg"])
+        cards.pack(fill="x", pady=(0, 10))
+        self.cards = {sensor: ReadingCard(cards, sensor) for sensor in NAMES}
+        self.topics = ()
+        self.count = 0
+        self.sequence = 0
 
         table_card = tk.Frame(self.body, bg=PALETTE["surface"],
                               highlightthickness=1, highlightbackground=PALETTE["border"])
@@ -89,7 +65,7 @@ class SubscriberWindow(ReaderWindow):
         self.table = ttk.Treeview(table_card, columns=("time", "topic", "value", "unit"),
                                   show="headings", style="Obs.Treeview")
         for key, name, width in zip(self.table["columns"], ("测量时间", "主题", "数值", "单位"),
-                                    (240, 220, 120, 90)):
+                                    (260, 240, 150, 120)):
             self.table.heading(key, text=name)
             self.table.column(key, width=width, anchor="center")
         self.table.tag_configure("odd", background="#F8FBFD")
@@ -101,22 +77,88 @@ class SubscriberWindow(ReaderWindow):
         self.change()
 
     def make_receiver(self, **options):
-        return Subscriber(self.topic, **options)
+        return Subscriber(self.topics, **options)
 
-    def change(self, event=None):
-        self.sensor = SENSORS[self.choice.get()]
-        self.topic = TYPE_TO_TOPIC[self.sensor]
-        accent = COLORS[self.sensor]
-        soft = CHANNEL_SOFT[self.sensor]
-        self.topic_label.configure(text=self.topic, bg=soft, fg=accent)
-        self.accent_bar.configure(bg=accent)
-        self.hero_caption.configure(text=f"最新{NAMES[self.sensor]}读数")
+    def change(self):
+        sensors = [key for key, var in self.selected.items() if var.get()]
+        if not sensors:
+            return
+        self.topics = tuple(TYPE_TO_TOPIC[key] for key in sensors)
+        for key, card in self.cards.items():
+            only = sensors == [key]
+            self.checks[key].state(["disabled" if only else "!disabled"])
+            card.pack_forget()
+            if key in sensors:
+                card.pack(side="left", fill="both", expand=True, padx=3)
+            else:
+                card.reset()
+                self.table.delete(*self.table.tag_has(key))
         if self.receiver:
-            self.receiver.switch(self.topic)
-        self.clear()
+            self.receiver.switch(self.topics)
+        self.update_count()
+
+    def update_count(self):
+        self.count = sum(card.count for card in self.cards.values())
+        self.count_label.configure(text=f"已接收 {self.count} 条 · 保留最近 1000 条")
+
+    def clear(self):
+        for card in self.cards.values():
+            card.reset()
+        self.table.delete(*self.table.get_children())
+        self.update_count()
+
+    def handle_event(self, kind, row):
+        # 切换时网络线程可能已经将上一主题的消息放入队列。
+        topic = TYPE_TO_TOPIC[row.type]
+        if topic not in self.topics:
+            return
+        stamp = row.timestamp.replace("T", " ")
+        self.cards[row.type].append(row, stamp)
+        self.sequence += 1
+        tag = "odd" if self.sequence % 2 else "even"
+        self.table.insert("", 0, values=(stamp, topic, row.value, row.unit),
+                          tags=(tag, row.type))
+        oldest = self.table.get_children()
+        if len(oldest) > 1000:
+            self.table.delete(oldest[-1])
+        self.update_count()
+
+
+class ReadingCard(tk.Frame):
+    def __init__(self, parent, sensor):
+        super().__init__(parent, bg=PALETTE["surface"], highlightthickness=1,
+                         highlightbackground=PALETTE["border"])
+        self.sensor = sensor
+        self.samples = deque(maxlen=60)
+        color = COLORS[sensor]
+        tk.Label(self, text=f"{NAMES[sensor]}   {TYPE_TO_TOPIC[sensor]}", anchor="w",
+                 bg=CHANNEL_SOFT[sensor], fg=color, padx=12, pady=5,
+                 font=("Microsoft YaHei UI", 10, "bold")).pack(fill="x")
+        self.latest = tk.Label(self, bg="white", fg=color, font=("Bahnschrift", 20, "bold"))
+        self.latest.pack(anchor="w", padx=10, pady=(6, 0))
+        self.stamp = ttk.Label(self, style="ObsCardMuted.TLabel")
+        self.stamp.pack(anchor="w", padx=12)
+        self.chart = tk.Canvas(self, height=58, width=180, bg="white", highlightthickness=0)
+        self.chart.pack(fill="x", padx=6, pady=6)
+        self.chart.bind("<Configure>", self.draw_trend)
+        self.reset()
+
+    def reset(self):
+        self.count = 0
+        self.samples.clear()
+        self.latest.configure(text="—")
+        self.stamp.configure(text="尚未收到消息")
+        self.draw_trend()
+
+    def append(self, row, stamp):
+        self.count += 1
+        self.samples.append(row.value)
+        self.latest.configure(text=display_value(row.as_dict()))
+        self.stamp.configure(text=stamp)
+        self.draw_trend()
 
     def draw_trend(self, event=None):
-        chart = self.trend
+        chart = self.chart
         chart.delete("all")
         width = max(chart.winfo_width() - 12, 1)
         chart.create_text(6, 8, anchor="w", fill=PALETTE["muted"],
@@ -133,29 +175,3 @@ class SubscriberWindow(ReaderWindow):
         if len(self.samples) > 1:
             chart.create_line(*points, fill=color, width=2)
         chart.create_oval(x-3, y-3, x+3, y+3, fill=color, outline="")
-
-    def clear(self):
-        self.samples.clear()
-        self.draw_trend()
-        self.table.delete(*self.table.get_children())
-        self.count = 0
-        self.count_label.configure(text="已接收 0 条")
-        self.stamp_badge.configure(text="等待读数到达…")
-        self.latest.configure(text="等待读数…", fg=COLORS[self.sensor])
-
-    def handle_event(self, kind, row):
-        # 切换时网络线程可能已经将上一主题的消息放入队列。
-        if row.type != self.sensor:
-            return
-        self.samples.append(row.value)
-        self.draw_trend()
-        self.count += 1
-        stamp = row.timestamp.replace("T", " ")
-        self.latest.configure(text=display_value(row.as_dict()), fg=COLORS[self.sensor])
-        self.stamp_badge.configure(text=stamp)
-        tag = "odd" if self.count % 2 else "even"
-        self.table.insert("", 0, iid=str(self.count),
-                          values=(stamp, self.topic, row.value, row.unit), tags=(tag,))
-        if self.count > 1000:
-            self.table.delete(str(self.count - 1000))
-        self.count_label.configure(text=f"已接收 {self.count} 条 · 保留最近 1000 条")

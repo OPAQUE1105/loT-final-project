@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from datetime import datetime, timedelta
 import math
 from typing import Any
@@ -12,7 +13,9 @@ from .storage import ReadingStore, normalize_timestamp
 METHOD_PREVIOUS_DAY = "previous_day"
 METHOD_HOURLY = "hourly"
 METHOD_DAILY = "daily"
+METHOD_ADAPTIVE = "adaptive"
 METHOD_LABELS = {
+    METHOD_ADAPTIVE: "自适应 1 小时滚动预测",
     METHOD_PREVIOUS_DAY: "前一天同一時刻溫度",
     METHOD_DAILY: "24 小时加权预测",
     METHOD_HOURLY: "1 小时滚动预测",
@@ -45,6 +48,56 @@ def _predict(history, target, method):
     return history[origin] + math.fsum(changes) / (len(changes) + 2)
 
 
+def _adaptive_predictions(history, targets):
+    """每天零点前用已观测的温差训练岭回归，预测下一小时的温差。"""
+    import numpy as np
+
+    hour = timedelta(hours=1)
+    day = timedelta(days=1)
+    times = sorted(history)
+    lags = [hour * n for n in (1, 2, 3, 6, 12, 24)]
+
+    def features(origin):
+        now = history[origin]
+        angle = math.tau * (origin.hour + origin.minute / 60) / 24
+        sin, cos = math.sin(angle), math.cos(angle)
+        trend = [now - history.get(origin - lag, now) for lag in lags]
+        # 采样间隔不固定，短期均值只取起报时刻之前 40 分钟的观测。
+        left = bisect_left(times, origin - timedelta(minutes=40))
+        recent = times[left:bisect_left(times, origin)]
+        deviation = now - math.fsum(history[t] for t in recent) / len(recent) if recent else 0
+        return [1, sin, cos, math.sin(2 * angle), math.cos(2 * angle),
+                deviation, *trend, trend[0] * sin, trend[0] * cos]
+
+    # 以标签时间索引训练集，保证用于拟合的结果在起报前已知。
+    labels = [t for t in times if t - hour in history]
+    if not labels:
+        return {}
+    x = np.asarray([features(t - hour) for t in labels])
+    y = np.asarray([history[t] - history[t - hour] for t in labels])
+    penalty = 10 * np.eye(x.shape[1])
+    predictions = {}
+    last_day = None
+    weights = None
+    for target in targets:
+        origin = target - hour
+        if origin not in history:
+            continue
+        if last_day != origin.date():
+            last_day = origin.date()
+            midnight = datetime.combine(last_day, datetime.min.time())
+            start = bisect_left(labels, midnight - 30 * day)
+            stop = bisect_left(labels, midnight)
+            if stop - start >= 72:
+                train = x[start:stop]
+                weights = np.linalg.solve(train.T @ train + penalty, train.T @ y[start:stop])
+            else:
+                weights = None
+        if weights is not None:
+            predictions[target] = history[origin] + float(weights @ features(origin))
+    return predictions
+
+
 def error_metrics(points):
     """Return MAE, RMSE and R² for a nonempty set of aligned predictions."""
     n = len(points)
@@ -69,6 +122,7 @@ def forecast_temperature(
     """以較早的溫度預測後續檢驗時段，回傳 B 介面可用的預測對照。
 
     檢驗時段是 ``[start, end)``。默认保留前日基线。daily 提前 24 小时预测，
+    adaptive 使用过去 30 天的日周期和短期趋势，样本不足时使用 hourly。
     hourly 提前 1 小时滚动预测，缺少整点偏移参考时回退到前日同期。
 
     回傳字典的 ``status`` 是 ``ok``、``no_data`` 或 ``insufficient_data``。
@@ -90,22 +144,43 @@ def forecast_temperature(
     if start_time >= end_time:
         raise ValueError("檢驗開始時間必須早於結束時間。")
 
-    actual_rows = store.query("temperature", start=start_text, end=end_text)
     one_day = timedelta(days=1)
-    lookback = {METHOD_HOURLY: timedelta(days=7, hours=1),
+    # 30 天训练窗口 + 不足一天的对齐余量 + 24 小时特征及起报偏移。
+    lookback = {METHOD_ADAPTIVE: timedelta(days=32, hours=2),
+                METHOD_HOURLY: timedelta(days=7, hours=1),
                 METHOD_DAILY: 3 * one_day, METHOD_PREVIOUS_DAY: one_day}
     reference_start = start_time - lookback[method]
-    reference_end = end_time - (timedelta(hours=1) if method == METHOD_HOURLY else one_day)
-    reference_rows = store.query(
-        "temperature", start=reference_start, end=reference_end
-    )
-    references = {datetime.fromisoformat(row["timestamp"]): float(row["value"]) for row in reference_rows}
+    horizon = timedelta(hours=1) if method in (METHOD_HOURLY, METHOD_ADAPTIVE) else one_day
+    reference_end = end_time - horizon
+    # One consistent SQLite snapshot, even while new MQTT readings are arriving.
+    rows = store.query("temperature", start=reference_start, end=end_text)
+    actual_rows = [row for row in rows if row["timestamp"] >= start_text]
+    references = {datetime.fromisoformat(row["timestamp"]): float(row["value"]) for row in rows}
+
+    adaptive = {}
+    forward = None
+    if actual_rows:
+        targets = [datetime.fromisoformat(row["timestamp"]) for row in actual_rows]
+        origin = targets[-1]
+        target = origin + horizon
+        if method == METHOD_ADAPTIVE:
+            adaptive = _adaptive_predictions(references, [*targets, target])
+        value = adaptive.get(target)
+        model = method
+        if value is None:
+            value = _predict(references, target, method)
+            if method == METHOD_ADAPTIVE:
+                model = METHOD_HOURLY
+        forward = {"origin": origin.isoformat(), "timestamp": target.isoformat(),
+                   "predicted": value, "method": model}
 
     points: list[dict[str, str | float]] = []
     missing_reference = 0
     for row in actual_rows:
         measured_at = datetime.fromisoformat(str(row["timestamp"]))
-        predicted = _predict(references, measured_at, method)
+        predicted = adaptive.get(measured_at)
+        if predicted is None:
+            predicted = _predict(references, measured_at, method)
         if predicted is None:
             missing_reference += 1
             continue
@@ -138,6 +213,7 @@ def forecast_temperature(
         "status": status,
         "message": message,
         "points": points,
+        "forward": forward,
         **metrics,
         "unit": FORECAST_UNIT,
         "valid_points": valid_points,

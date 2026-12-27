@@ -172,6 +172,24 @@ class ForecastTests(unittest.TestCase):
         self.assertEqual(result["points"][0]["predicted"], 3)
         self.assertEqual(result["missing_reference"], 1)
 
+    def test_adaptive_uses_only_settled_labels_and_past_features(self):
+        self.add_temperatures([i % 24 for i in range(121)])
+        target = "2014-03-06T01:00:00"
+        self.store.save(target, "temperature", 1)
+        first = forecast_temperature(self.store, target, "2014-03-06T01:01:00", method="adaptive")
+        self.store.save("2014-03-06T00:50:00", "temperature", 999)
+        self.store.save("2014-03-06T02:00:00", "temperature", 999)
+        extended = forecast_temperature(self.store, target, "2014-03-07", method="adaptive")
+        self.assertAlmostEqual(first["points"][0]["predicted"], extended["points"][0]["predicted"])
+        self.assertEqual(first["valid_points"], 1)
+
+    def test_adaptive_sparse_history_falls_back_to_hourly(self):
+        self.add_temperatures([3, 4, 6], first=self.start)
+        for method in ("adaptive", "hourly"):
+            result = forecast_temperature(self.store, self.start, self.end, method=method)
+            self.assertEqual([p["predicted"] for p in result["points"]], [3, 4])
+            self.assertEqual(result["missing_reference"], 1)
+
     def test_validates_method_bounds_and_store(self):
         with self.assertRaises(ValueError):
             forecast_temperature(self.store, self.start, self.end, method="magic")

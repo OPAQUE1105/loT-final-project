@@ -9,7 +9,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
 from src.processor.processing import MQTTReceiver, analyze_correlation, forecast_temperature
-from src.processor.processing.forecast import METHOD_HOURLY, METHOD_LABELS
+from src.processor.processing.forecast import METHOD_ADAPTIVE, METHOD_LABELS
 from src.processor.charts import render
 from src.shared.desktop import COLORS, NAMES, SENSORS, ReaderWindow, display_value
 
@@ -25,7 +25,7 @@ def date_range(first, last):
     return start.isoformat() + "T00:00:00", end.isoformat() + "T00:00:00"
 
 
-def query(store, mode, sensor, start, end, method=METHOD_HOURLY):
+def query(store, mode, sensor, start, end, method=METHOD_ADAPTIVE):
     if mode == "forecast":
         return forecast_temperature(store, start, end, method=method)
     if mode == "correlation":
@@ -68,6 +68,8 @@ class ProcessorWindow(ReaderWindow):
             stamp = ttk.Label(card, text="暂无记录", style="ObsCardMuted.TLabel")
             stamp.pack(anchor="w")
             self.cards[sensor] = value, stamp
+        self.refresh_timer = None
+        self.latest_dates = {}
         for row in store.latest_by_type().values():
             if row:
                 self.update_card(row, "已保存")
@@ -85,12 +87,17 @@ class ProcessorWindow(ReaderWindow):
             button.pack(fill="x", pady=3)
             self.tabs[key] = button
         ttk.Separator(rail).pack(fill="x", pady=14)
-        self.first = tk.StringVar(value="2014-02-13")
-        self.last = tk.StringVar(value="2014-06-08")
+        self.follow = tk.BooleanVar(value=True)
+        ttk.Checkbutton(rail, text="跟随最新 7 天", variable=self.follow,
+                        command=self.search).pack(anchor="w", pady=(0, 8))
+        self.first = tk.StringVar()
+        self.last = tk.StringVar()
+        self.date_entries = []
         for name, var in (("开始日期", self.first), ("结束日期（含）", self.last)):
             ttk.Label(rail, text=name, style="ObsCardMuted.TLabel").pack(anchor="w")
             entry = ttk.Entry(rail, textvariable=var, width=16, style="Obs.TEntry")
             entry.pack(fill="x", pady=(3, 10))
+            self.date_entries.append(entry)
             entry.bind("<Return>", self.search)
         ttk.Button(rail, text="查询 / 刷新", command=self.search,
                    style="Obs.TButton").pack(fill="x", pady=4)
@@ -104,8 +111,11 @@ class ProcessorWindow(ReaderWindow):
         self.sensor.bind("<<ComboboxSelected>>", self.search)
         self.method = ttk.Combobox(bar, values=list(METHOD_LABELS.values()),
                                    state="readonly", width=24, style="Obs.TCombobox")
-        self.method.set(METHOD_LABELS[METHOD_HOURLY])
+        self.method.set(METHOD_LABELS[METHOD_ADAPTIVE])
         self.method.bind("<<ComboboxSelected>>", self.search)
+        self.outlook = ttk.Label(panel, style="ObsCard.TLabel", foreground="#255C99",
+                                 font=("Microsoft YaHei UI", 10, "bold"), wraplength=630)
+        self.outlook.pack(anchor="w")
         self.summary = ttk.Label(panel, style="ObsCardMuted.TLabel", wraplength=630)
         self.summary.pack(anchor="w", pady=(8, 6))
         self.detail = ttk.Label(panel, style="ObsCard.TLabel", wraplength=630)
@@ -116,6 +126,21 @@ class ProcessorWindow(ReaderWindow):
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
         self.canvas.mpl_connect("motion_notify_event", self.inspect_point)
         self.search()
+
+    def follow_latest(self, sensor):
+        for entry in self.date_entries:
+            entry.configure(state="readonly" if self.follow.get() else "normal")
+        if self.follow.get():
+            last = self.latest_dates.get(sensor, date.today())
+            self.first.set((last - timedelta(days=6)).isoformat())
+            self.last.set(last.isoformat())
+
+    def refresh_readings(self):
+        self.refresh_timer = None
+        if self.job and not self.job.done():
+            self.refresh_timer = self.root.after(500, self.refresh_readings)
+        else:
+            self.search(automatic=True)
 
     def select_mode(self, mode):
         self.mode.set(mode)
@@ -133,7 +158,7 @@ class ProcessorWindow(ReaderWindow):
         value = line.get_ydata()[index]
         if len(self.ax.lines) == 2:
             predicted = self.ax.lines[1].get_ydata()[index]
-            text = f"真实 {value} ℃    预测 {predicted} ℃    绝对误差 {abs(value - predicted):.3f} ℃"
+            text = f"真实 {value:g} ℃    预测 {predicted:.2f} ℃    绝对误差 {abs(value - predicted):.3f} ℃"
         else:
             text = display_value({"type": SENSORS[self.sensor.get()], "value": value})
         self.detail.configure(text=f"{stamp}    {text}")
@@ -142,16 +167,25 @@ class ProcessorWindow(ReaderWindow):
         return MQTTReceiver(self.store, **options)
 
     def update_card(self, row, source):
-        value, stamp = self.cards[row["type"]]
+        measured = date.fromisoformat(row["timestamp"][:10])
+        sensor = row["type"]
+        self.latest_dates[sensor] = max(measured, self.latest_dates.get(sensor, measured))
+        value, stamp = self.cards[sensor]
         value.configure(text=display_value(row))
         stamp.configure(text=source + " · " + row["timestamp"].replace("T", " "))
 
-    def search(self, event=None):
+    def search(self, event=None, *, automatic=False):
+        if self.refresh_timer is not None:
+            self.root.after_cancel(self.refresh_timer)
+            self.refresh_timer = None
         self.request += 1
         if self.job:
             self.job.cancel()
         mode = self.mode.get()
-        self.title.configure(text=self.tabs[mode].cget("text"))
+        title = self.tabs[mode].cget("text")
+        if mode == "forecast":
+            title += " · MQTT 订阅记录"
+        self.title.configure(text=title)
         for key, tab in self.tabs.items():
             tab.configure(style="ObsPrimary.TButton" if key == mode else "Obs.TButton")
         if mode == "history":
@@ -163,16 +197,20 @@ class ProcessorWindow(ReaderWindow):
         else:
             self.method.pack_forget()
         sensor = SENSORS[self.sensor.get()] if mode == "history" else "temperature"
-        self.detail.configure(text="")
-        self.ax.clear()
-        self.ax.set_axis_off()
-        self.canvas.draw_idle()
+        self.follow_latest(sensor)
+        if not automatic:
+            self.detail.configure(text="")
+            self.outlook.configure(text="")
+            self.ax.clear()
+            self.ax.set_axis_off()
+            self.canvas.draw_idle()
         try:
             start, end = date_range(self.first.get(), self.last.get())
         except ValueError as exc:
             self.summary.configure(text=str(exc))
             return
-        self.summary.configure(text="正在查询…")
+        if not automatic:
+            self.summary.configure(text="正在查询…")
         ticket = self.request
         events = self.events
 
@@ -186,12 +224,30 @@ class ProcessorWindow(ReaderWindow):
     def handle_event(self, kind, payload):
         if kind == "reading":
             self.update_card(payload, "收到")
+            mode = self.mode.get()
+            relevant = {"history": (SENSORS[self.sensor.get()],), "forecast": ("temperature",),
+                        "correlation": ("temperature", "humidity")}
+            if self.follow.get() and payload["type"] in relevant[mode] and self.refresh_timer is None:
+                self.refresh_timer = self.root.after(1500, self.refresh_readings)
             return
         ticket, mode, sensor, start, end, future = payload
         if ticket != self.request:
             return
         try:
-            summary = render(self.ax, mode, sensor, future.result())
+            result = future.result()
+            summary = render(self.ax, mode, sensor, result)
+            self.detail.configure(text="")
+            self.outlook.configure(text="")
+            if mode == "forecast" and result["forward"]:
+                point = result["forward"]
+                target = point["timestamp"].replace("T", " ")
+                model = METHOD_LABELS[point["method"]]
+                self.outlook.configure(text=f'区间末次测量推算  ·  {target}    {point["predicted"]:.2f} ℃    {model}')
+            if mode == "forecast" and result["status"] != "ok":
+                hint = ("请连接 MQTT，等待温度消息或调整日期" if not result["actual_points"]
+                        else "历史配对不足，收到更多温度记录后可对比预测与实测")
+                self.ax.text(0.5, 0.5, hint, ha="center", va="center",
+                             transform=self.ax.transAxes, color="#566E85")
             last = date.fromisoformat(end[:10]) - timedelta(days=1)
             self.summary.configure(text=f"{start[:10]} 至 {last}    {summary}")
             if not self.ax.has_data():
@@ -201,5 +257,7 @@ class ProcessorWindow(ReaderWindow):
         self.canvas.draw_idle()
 
     def close(self):
+        if self.refresh_timer is not None:
+            self.root.after_cancel(self.refresh_timer)
         self.worker.shutdown(wait=False, cancel_futures=True)
         super().close()

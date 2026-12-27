@@ -57,9 +57,11 @@ def render(ax, mode, sensor, result):
             summary = (f"共 {len(values)} 条    最低 {min(values)} {UNITS[sensor]}    "
                        f"最高 {max(values)} {UNITS[sensor]}")
         else:
-            ax.plot(times, [p["actual"] for p in points], color="#3466ad", label="真实温度", marker=marker)
+            ax.plot(times, [p["actual"] for p in points], color="#245998", linewidth=1.8, label="历史实测", marker=marker)
             ax.plot(times, [p["predicted"] for p in points], "--", color="#bf542d",
-                    label="预测温度", marker=marker)
+                    label="预测温度（回测）", marker=marker, linewidth=1.3)
+            ax.fill_between(times, [p["actual"] for p in points],
+                            [p["predicted"] for p in points], color="#E79A46", alpha=0.17)
             r2 = "无定义" if result["r2"] is None else f'{result["r2"]:.3f}'
             summary = (f'{result["method_label"]}    MAE {result["mae"]:.3f} ℃    '
                        f'RMSE {result["rmse"]:.3f} ℃    R² {r2}    '

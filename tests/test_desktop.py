@@ -78,3 +78,31 @@ class DesktopTests(unittest.TestCase):
                 window.worker.shutdown()
                 self.root.after_cancel(window.timer)
                 self.root.update_idletasks()
+
+    def test_forecast_follows_mqtt_timestamp_and_keeps_manual_range(self):
+        with temporary_directory() as directory:
+            store = ReadingStore(Path(directory) / "test.db")
+            window = ProcessorWindow(self.root, store)
+            try:
+                window.select_mode("forecast")
+                receiver = window.make_receiver(on_reading=lambda row: window.handle_event("reading", row))
+                for hour, value in enumerate((11, 13, 14)):
+                    receiver._on_message(None, None, SimpleNamespace(
+                        topic="iot/temperature", payload=f'{{"2025-01-02T{hour:02d}:00:00":{value}}}'))
+                self.assertIsNotNone(window.refresh_timer)
+                window.job.result(timeout=5)
+                self.root.after_cancel(window.refresh_timer)
+                window.refresh_readings()
+                result = window.job.result(timeout=5)
+                self.assertEqual(result["valid_points"], 2)
+                self.assertEqual(window.last.get(), "2025-01-02")
+                self.assertEqual(window.first.get(), "2024-12-27")
+                window.follow.set(False)
+                window.search()
+                window.handle_event("reading", dict(type="temperature", timestamp="2025-01-03T00:00:00", value=15))
+                self.assertIsNone(window.refresh_timer)
+                self.assertEqual(window.last.get(), "2025-01-02")
+            finally:
+                window.worker.shutdown()
+                self.root.after_cancel(window.timer)
+                self.root.update_idletasks()

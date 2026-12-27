@@ -53,6 +53,14 @@ class ReadingStore:
         except sqlite3.Error as error:
             raise StorageError(f"無法初始化資料庫 {self.db_path}：{error}") from error
 
+    def clear_readings(self) -> None:
+        """Start a new desktop session without touching credentials or other tables."""
+        try:
+            with closing(self._connect()) as connection, connection:
+                connection.execute("DELETE FROM readings")
+        except sqlite3.Error as error:
+            raise StorageError(f"清空上次测量记录失败：{error}") from error
+
     def save(self, timestamp: str | datetime, sensor_type: str, value: Any) -> bool:
         """寫入一筆讀數；新增成功回傳 True，重複的類型與時間回傳 False。"""
         return self.save_reading(Reading(timestamp=timestamp, type=sensor_type, value=value))

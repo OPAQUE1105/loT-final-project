@@ -49,6 +49,34 @@ class SubscriptionTests(unittest.TestCase):
         sub.connected(None, None, None, self.ok, None)
         sub.client.subscribe.assert_called_with("iot/pressure", qos=1)
 
+    def test_multi_topic_changes_and_reconnect(self):
+        sub = self.sub
+        t, h, p = "iot/temperature", "iot/humidity", "iot/pressure"
+        sub.switch([t, h, h, p])
+        self.assertEqual(sub.client.subscribe.call_count, 3)
+        sub.client.unsubscribe.assert_not_called()
+        sub.subscribed(None, None, 3, [self.ok], None)
+        self.assertEqual(sub.status.call_args.args[0], "connecting")
+        sub.switch([h, p])
+        sub.client.unsubscribe.assert_called_once_with(t)
+        sub.subscribed(None, None, 1, [self.ok], None)
+        sub.subscribed(None, None, 2, [self.ok], None)
+        self.assertEqual(sub.status.call_args.args[0], "connected")
+        for topic in (t, h, p):
+            sub.message(None, None, SimpleNamespace(topic=topic, payload='{"2014-02-13T06:20:00":1}'))
+        self.assertEqual([c.args[0].type for c in sub.reading.call_args_list], ["humidity", "pressure"])
+        with self.assertRaises(ValueError):
+            sub.switch([])
+        sub.disconnected(None, None, None, None, None)
+        sub.client.subscribe.reset_mock()
+        sub.client.subscribe.side_effect = [(0, 5), (0, 6)]
+        sub.connected(None, None, None, self.ok, None)
+        self.assertEqual([c.args[0] for c in sub.client.subscribe.call_args_list], [h, p])
+        sub.subscribed(None, None, 5, [SimpleNamespace(is_failure=True)], None)
+        sub.subscribed(None, None, 6, [self.ok], None)
+        self.assertEqual(sub.status.call_args.args[0], "error")
+        self.assertIn(h, sub.status.call_args.args[1])
+
     def test_filter_and_recover_after_bad_message(self):
         sub = self.sub
         sub.switch("iot/humidity")

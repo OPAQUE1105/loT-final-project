@@ -1,19 +1,27 @@
-"""单主题 MQTT 订阅与重连。"""
+"""多主题 MQTT 订阅与重连。"""
 from threading import RLock
 from uuid import uuid4
 
 import paho.mqtt.client as mqtt
 
-from src.shared.protocol import MessageError, parse_message
+from src.shared.protocol import DEFAULT_TOPICS, MessageError, parse_message
+
+
+def normalize_topics(topic):
+    selected = (topic,) if isinstance(topic, str) else tuple(dict.fromkeys(topic))
+    if not selected or any(item not in DEFAULT_TOPICS for item in selected):
+        raise ValueError("请至少选择一个有效的传感器主题")
+    return selected
 
 
 class Subscriber:
     def __init__(self, topic, host, port, username, password, on_status, on_error, on_reading):
-        self.topic = topic
+        self.topics = normalize_topics(topic)
         self.host, self.port = host, port
         self.status, self.error, self.reading = on_status, on_error, on_reading
         self.lock = RLock()
-        self.pending = None
+        self.pending = {}
+        self.failed = set()
         self.online = False
         self.auth_failed = False
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
@@ -47,47 +55,65 @@ class Subscriber:
                 self.status("error", f"连接失败：{reason}")
                 return
             self.online = True
-            self.subscribe()
+            self.pending.clear()
+            self.failed.clear()
+            self.subscribe(self.topics)
 
     def disconnected(self, client, userdata, flags, reason, properties):
         with self.lock:
             self.online = False
-            self.pending = None
+            self.pending.clear()
+            self.failed.clear()
             if self.auth_failed:
                 return
             self.status("reconnecting", "已断开，正在重连…")
 
-    def subscribe(self):
-        rc, mid = self.client.subscribe(self.topic, qos=1)
-        self.pending = mid
-        if rc != mqtt.MQTT_ERR_SUCCESS:
-            self.status("error", f"订阅失败：{mqtt.error_string(rc)}")
+    def report_subscription(self):
+        if self.failed:
+            self.status("error", "订阅失败：" + "、".join(sorted(self.failed)))
+        elif self.pending:
+            self.status("connecting", "正在订阅 " + "、".join(self.topics))
         else:
-            self.status("connecting", f"正在订阅 {self.topic}")
+            self.status("connected", "已订阅 " + "、".join(self.topics))
+
+    def subscribe(self, topics):
+        for topic in topics:
+            rc, mid = self.client.subscribe(topic, qos=1)
+            if rc == mqtt.MQTT_ERR_SUCCESS:
+                self.pending[topic] = mid
+            else:
+                self.failed.add(topic)
+                self.error(f"订阅 {topic} 失败：{mqtt.error_string(rc)}")
+        self.report_subscription()
 
     def switch(self, topic):
+        selected = normalize_topics(topic)
         with self.lock:
-            if topic == self.topic:
+            old, self.topics = self.topics, selected
+            if not self.online or old == selected:
                 return
-            old, self.topic = self.topic, topic
-            if self.online:
-                rc, _ = self.client.unsubscribe(old)
+            for removed in set(old) - set(selected):
+                self.pending.pop(removed, None)
+                self.failed.discard(removed)
+                rc, _ = self.client.unsubscribe(removed)
                 if rc != mqtt.MQTT_ERR_SUCCESS:
-                    self.error(f"取消订阅失败：{mqtt.error_string(rc)}")
-                self.subscribe()
+                    self.error(f"取消订阅 {removed} 失败：{mqtt.error_string(rc)}")
+            self.subscribe(item for item in selected if item not in old)
 
     def subscribed(self, client, userdata, mid, reasons, properties):
         with self.lock:
-            if mid != self.pending:
+            # 快速取消再勾选时，旧订阅的确认可能晚到。
+            topic = next((key for key, packet in self.pending.items() if packet == mid), None)
+            if topic is None:
                 return
+            del self.pending[topic]
             if any(reason.is_failure for reason in reasons):
-                self.status("error", f"订阅被拒绝：{self.topic}")
-            else:
-                self.status("connected", f"已订阅 {self.topic}")
+                self.failed.add(topic)
+            self.report_subscription()
 
     def message(self, client, userdata, message):
         with self.lock:
-            if message.topic != self.topic:
+            if message.topic not in self.topics:
                 return
             try:
                 self.reading(parse_message(message.topic, message.payload))

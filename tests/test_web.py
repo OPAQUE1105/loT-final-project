@@ -5,6 +5,7 @@ import json
 from threading import Thread
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -67,6 +68,23 @@ class WebServerTests(unittest.TestCase):
             status, _ctype, body = self.get(route)
             self.assertEqual(status, 200)
             self.assertIn(marker, body)
+
+    def test_connection_check_does_not_replace_subscription(self):
+        self.post("/api/subscriber/connect", {"transport": "local"})
+        with patch("web_server.check_subscriber_connection") as check:
+            cfg = {"host": "broker.example", "port": 2883, "transport": "mqtt"}
+            self.assertTrue(self.post("/api/subscriber/test", cfg)[1]["connected"])
+            check.assert_called_once_with(dict(cfg, username="", password=""))
+        sub = json.loads(self.get("/api/state")[2])["subscriber"]
+        self.assertTrue(sub["connected"])
+        self.assertEqual(sub["active_transport"], "local")
+
+    def test_invalid_broker_settings(self):
+        for host, port in [("", 1883), ("mqtt://example", 1883), ("localhost", 0),
+                           ("localhost", 65536), ("localhost", 1.5)]:
+            with self.subTest(host=host, port=port), self.assertRaises(HTTPError) as error:
+                self.post("/api/subscriber/test", {"host": host, "port": port})
+            self.assertEqual(error.exception.code, 400)
 
     def test_meta_and_security(self):
         status, ctype, raw = self.get("/api/meta")

@@ -54,8 +54,9 @@
   function saveConn(storageKey, cfg) {
     try {
       window.localStorage.setItem(storageKey, JSON.stringify({ ...cfg, password: "" }));
+      return true;
     } catch (_err) {
-      // ignore storage errors
+      return false;
     }
   }
 
@@ -836,9 +837,11 @@
                 <input class="sub-input" id="sub-password" type="password" placeholder="本机 127.0.0.1:1883 留空自动认证" autocomplete="off">
               </div>
             </div>
-            <div class="obs-modal-error" id="sub-settings-error" hidden></div>
+            <small>地址、端口和用户名保存在当前浏览器，密码仅本次使用。</small>
+            <div class="obs-modal-error" role="status" id="sub-settings-error" hidden></div>
           </div>
           <div class="obs-modal-foot">
+            <button type="button" class="sub-btn-ghost" id="sub-settings-test">测试连接</button>
             <button type="button" class="sub-btn-ghost" id="sub-settings-cancel">取消</button>
             <button type="button" class="sub-btn-connect" id="sub-settings-save">保存</button>
           </div>
@@ -860,6 +863,9 @@
     subRefs.settingsClose = document.getElementById("sub-settings-close");
     subRefs.settingsCancel = document.getElementById("sub-settings-cancel");
     subRefs.settingsSave = document.getElementById("sub-settings-save");
+    subRefs.test = document.getElementById("sub-settings-test");
+    subRefs.test.addEventListener("click", testSubscriberSettings);
+    subRefs.settingsModal.addEventListener("input", resetSubscriberTest);
     subRefs.settingsError = document.getElementById("sub-settings-error");
     subRefs.error = document.getElementById("sub-error");
     subRefs.bandBtns = Array.from(document.querySelectorAll(".sub-band-btn"));
@@ -1085,35 +1091,74 @@
     subRefs.port.value = String(state.subConn.port);
     subRefs.username.value = state.subConn.username;
     subRefs.password.value = state.subConn.password;
-    subRefs.settingsError.hidden = true;
-    subRefs.settingsError.textContent = "";
+    resetSubscriberTest();
     subRefs.settingsModal.hidden = false;
     subRefs.host.focus();
   }
 
   function closeSubscriberSettings() {
+    resetSubscriberTest();
     if (subRefs.settingsModal) subRefs.settingsModal.hidden = true;
+  }
+
+  let testVersion = 0;
+  function resetSubscriberTest() {
+    testVersion++;
+    subRefs.settingsError.hidden = true;
+    subRefs.test.disabled = subRefs.transport.value === "local";
+    subRefs.test.textContent = "测试连接";
+  }
+
+  function subscriberDraft() {
+    const cfg = validateConn({
+      transport: subRefs.transport.value, host: subRefs.host.value,
+      port: subRefs.port.value, username: subRefs.username.value, password: subRefs.password.value,
+    });
+    if (/[\s/@?#]/.test(cfg.host) || cfg.host.split(":").length === 2) {
+      throw new Error("请单独填写 Broker 主机名或 IP 地址");
+    }
+    return cfg;
+  }
+
+  function settingsMessage(text, ok = false) {
+    subRefs.settingsError.hidden = false;
+    subRefs.settingsError.classList.toggle("is-success", ok);
+    subRefs.settingsError.textContent = text;
+  }
+
+  async function testSubscriberSettings() {
+    const version = ++testVersion;
+    subRefs.test.disabled = true;
+    subRefs.test.textContent = "测试中…";
+    subRefs.settingsError.hidden = true;
+    try {
+      const cfg = subscriberDraft();
+      const result = await apiPost("/api/subscriber/test", cfg);
+      if (!result.connected) throw new Error("未确认 MQTT 连接");
+      if (version === testVersion) settingsMessage(`MQTT 连接成功 · ${cfg.host}:${cfg.port}`, true);
+    } catch (err) {
+      if (version === testVersion) settingsMessage(err instanceof TypeError ? "无法访问网页后端" : err.message);
+    } finally {
+      if (version === testVersion) {
+        subRefs.test.disabled = false;
+        subRefs.test.textContent = "测试连接";
+      }
+    }
   }
 
   async function saveSubscriberSettings() {
     try {
       const prev = state.subConn;
-      const next = validateConn({
-        transport: subRefs.transport.value,
-        host: subRefs.host.value,
-        port: subRefs.port.value,
-        username: subRefs.username.value,
-        password: subRefs.password.value,
-      });
+      const next = subscriberDraft();
       const changed =
         prev.transport !== next.transport ||
         prev.host !== next.host ||
         prev.port !== next.port ||
         prev.username !== next.username ||
         prev.password !== next.password;
+      if (!saveConn("iot_sub_conn", next)) throw new Error("保存失败，请允许浏览器使用本地存储");
       state.subConn = next;
-      saveConn("iot_sub_conn", next);
-      closeSubscriberSettings();
+      subRefs.settingsSave.disabled = true;
       if (state.sub.connected && changed && !state.offline) {
         const res = await apiPost("/api/subscriber/connect", {
           host: next.host,
@@ -1125,10 +1170,14 @@
         });
         if (res.subscriber) state.sub = res.subscriber;
       }
+      closeSubscriberSettings();
+      subRefs.settingsBtn.textContent = "✓ 已保存";
+      setTimeout(() => { subRefs.settingsBtn.textContent = "⚙ 设置"; }, 1800);
       renderSubscriber(false);
     } catch (err) {
-      subRefs.settingsError.hidden = false;
-      subRefs.settingsError.textContent = err.message;
+      settingsMessage(err.message);
+    } finally {
+      subRefs.settingsSave.disabled = false;
     }
   }
 

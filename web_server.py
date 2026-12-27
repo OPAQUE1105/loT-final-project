@@ -20,6 +20,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 from uuid import uuid4
 import webbrowser
+import paho.mqtt.client as mqtt
 
 from processing import MessageError, UNITS, parse_message
 from processing.receiver import TOPIC_TO_TYPE, TYPE_TO_TOPIC
@@ -84,6 +85,51 @@ mimetypes.add_type("image/svg+xml", ".svg")
 
 def _now_time() -> str:
     return datetime.now().strftime("%H:%M:%S")
+
+
+def check_subscriber_connection(config):
+    """Verify MQTT CONNACK without replacing the active subscription."""
+    host = str(config.get("host") or "").strip()
+    port = config.get("port")
+    if not host or re.search(r"[\s/@?#]", host) or (host.count(":") == 1):
+        raise ValueError("请单独填写 Broker 主机名或 IP 地址")
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("端口范围 1–65535")
+    if config.get("transport") == "local":
+        raise ValueError("本机联调总线不使用 MQTT Broker")
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"test-{uuid4().hex[:12]}")
+    if config.get("username"):
+        client.username_pw_set(config["username"], config.get("password") or "")
+    elif config.get("password"):
+        raise ValueError("填写密码时需填写用户名")
+    result = None
+
+    def connected(client, userdata, flags, reason, properties):
+        nonlocal result
+        result = reason
+
+    client.on_connect = connected
+    client.connect_timeout = 4
+    try:
+        client.connect(host, port)
+        deadline = monotonic() + 4
+        while result is None:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            rc = client.loop(timeout=remaining)
+            if result is None and rc != mqtt.MQTT_ERR_SUCCESS:
+                raise ValueError("未收到有效的 MQTT 应答，请检查端口和协议")
+        if result.is_failure:
+            raise ValueError(f"Broker 拒绝连接，请检查账号和密码（{result}）")
+    except socket.gaierror:
+        raise ValueError("无法解析 Broker 地址") from None
+    except TimeoutError:
+        raise ValueError("MQTT 连接超时，请检查地址、端口和网络") from None
+    except OSError:
+        raise ValueError("无法连接 Broker，请检查服务是否启动及端口是否开放") from None
+    finally:
+        client.disconnect()
 
 
 def probe_mqtt_broker(host: str, port: int, timeout: float = 0.4) -> bool:
@@ -986,7 +1032,8 @@ def _make_handler(app: TelemetryWebApp) -> type[BaseHTTPRequestHandler]:
                 origin = self.headers.get("Origin")
                 if origin and origin != f"http://{authority}":
                     return self._send_json(HTTPStatus.FORBIDDEN, {"error": "不允许跨站操作"})
-                roles = {"/api/publisher/start": "publisher", "/api/subscriber/connect": "reader"}
+                roles = {"/api/publisher/start": "publisher", "/api/subscriber/connect": "reader",
+                         "/api/subscriber/test": "reader"}
                 if (route in roles and self.client_address[0] == "127.0.0.1"
                         and authority in (f"127.0.0.1:{self.server.server_port}",
                                           f"localhost:{self.server.server_port}")
@@ -1001,6 +1048,9 @@ def _make_handler(app: TelemetryWebApp) -> type[BaseHTTPRequestHandler]:
                     return self._send_json(HTTPStatus.OK, {"publisher": app.publisher.start(body)})
                 if route == "/api/publisher/stop":
                     return self._send_json(HTTPStatus.OK, {"publisher": app.publisher.stop()})
+                if route == "/api/subscriber/test":
+                    check_subscriber_connection(body)
+                    return self._send_json(HTTPStatus.OK, {"connected": True})
                 if route == "/api/subscriber/connect":
                     return self._send_json(HTTPStatus.OK, {"subscriber": app.subscriber.connect(body)})
                 if route == "/api/subscriber/disconnect":

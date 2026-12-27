@@ -2001,7 +2001,19 @@ body.page-subscriber .offline-banner {
   color: #9c2b1f;
 }
 
+.sub-modal .obs-modal-error.is-success {
+  background: #ecfaf4;
+  border-color: #a6dcc6;
+  color: #11684b;
+  overflow-wrap: anywhere;
+}
+
+#sub-settings-test {
+  margin-right: auto;
+}
+
 .sub-modal .obs-modal-foot {
+  flex-wrap: wrap;
   border-top: 1px solid var(--sub-border-soft);
   background: #f7fafc;
 }

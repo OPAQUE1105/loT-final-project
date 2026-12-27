@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 import sys
 import threading
@@ -11,22 +10,9 @@ import time
 from typing import Any, Callable
 from uuid import uuid4
 
-from .storage import (
-    DEFAULT_DB_PATH,
-    UNITS,
-    Reading,
-    ReadingStore,
-    StorageError,
-)
+from src.shared.protocol import DEFAULT_TOPICS, UNITS, Reading, MessageError, parse_message
+from .storage import DEFAULT_DB_PATH, ReadingStore, StorageError
 
-
-TOPIC_TO_TYPE = {
-    "iot/temperature": "temperature",
-    "iot/humidity": "humidity",
-    "iot/pressure": "pressure",
-}
-TYPE_TO_TOPIC = {sensor_type: topic for topic, sensor_type in TOPIC_TO_TYPE.items()}
-DEFAULT_TOPICS = tuple(TOPIC_TO_TYPE)
 SUBSCRIBE_QOS = 1
 
 STATE_DISCONNECTED = "disconnected"
@@ -36,43 +22,8 @@ STATE_RECONNECTING = "reconnecting"
 STATE_ERROR = "error"
 
 
-class MessageError(ValueError):
-    """MQTT 主題、訊息格式或讀數無效。"""
-
-
 class ReceiverError(RuntimeError):
     """MQTT 接收器無法啟動或停止。"""
-
-
-def parse_message(topic: str, payload: bytes | bytearray | str) -> Reading:
-    """解析一則單筆讀數訊息；無效訊息會拋出 MessageError。"""
-    sensor_type = TOPIC_TO_TYPE.get(topic)
-    if sensor_type is None:
-        raise MessageError(f"不支援的 MQTT 主題：{topic!r}。")
-    if isinstance(payload, (bytes, bytearray)):
-        try:
-            text = bytes(payload).decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise MessageError("訊息內容不是有效的 UTF-8。") from error
-    elif isinstance(payload, str):
-        text = payload
-    else:
-        raise MessageError("訊息內容應為 UTF-8 文字或位元組。")
-    try:
-        records = json.loads(text)
-    except (json.JSONDecodeError, ValueError) as error:
-        raise MessageError(f"訊息不是有效的 JSON：{error}") from error
-    if not isinstance(records, dict):
-        raise MessageError("訊息應為一個 JSON 物件。")
-    if len(records) != 1:
-        raise MessageError("每則訊息應只包含一筆讀數。")
-    timestamp, value = next(iter(records.items()))
-    if isinstance(value, (dict, list)):
-        raise MessageError("讀數應為數字或數字字串。")
-    try:
-        return Reading(timestamp=timestamp, type=sensor_type, value=value)
-    except (TypeError, ValueError) as error:
-        raise MessageError(str(error)) from error
 
 
 class MQTTReceiver:

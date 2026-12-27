@@ -6,7 +6,7 @@ import sqlite3
 import unittest
 
 from tests.helpers import temporary_directory
-from processing.storage import (
+from src.processor.processing.storage import (
     Reading,
     ReadingStore,
     StorageError,

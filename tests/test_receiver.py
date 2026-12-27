@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 
 from tests.helpers import temporary_directory
-from processing.receiver import (
+from src.processor.processing.receiver import (
     DEFAULT_TOPICS,
     MQTTReceiver,
     MessageError,
@@ -17,7 +17,7 @@ from processing.receiver import (
     STATE_RECONNECTING,
     parse_message,
 )
-from processing.storage import ReadingStore
+from src.processor.processing.storage import ReadingStore
 
 
 class FakeReason:
@@ -249,7 +249,7 @@ class ReceiverTests(unittest.TestCase):
 
         receiver = self.make_receiver(on_reading=broken_callback)
         client = self.connect(receiver)
-        with self.assertLogs("processing.receiver", level="ERROR"):
+        with self.assertLogs("src.processor.processing.receiver", level="ERROR"):
             client.deliver("iot/pressure", b'{"2014-02-13T06:20:00":"989"}')
         client.deliver("iot/pressure", b'{"2014-02-13T06:30:00":"990"}')
 
@@ -257,7 +257,7 @@ class ReceiverTests(unittest.TestCase):
 
     def test_storage_failure_is_reported(self):
         def fail_save(reading):
-            from processing.storage import StorageError
+            from src.processor.processing.storage import StorageError
             raise StorageError("disk full")
 
         self.store.save_reading = fail_save

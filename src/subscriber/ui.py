@@ -1,100 +1,39 @@
-"""单主题订阅窗口。"""
-import sys
+"""实时订阅与消息列表。"""
+from collections import deque
 import tkinter as tk
-from threading import RLock
 from tkinter import ttk
-from uuid import uuid4
 
-import paho.mqtt.client as mqtt
-
-from processing import MessageError, parse_message
-from processing.receiver import TYPE_TO_TOPIC
-from ui.common import CHANNEL_SOFT, COLORS, NAMES, PALETTE, SENSORS, Window, display_value
+from src.shared.protocol import TYPE_TO_TOPIC
+from src.shared.desktop import CHANNEL_SOFT, COLORS, NAMES, PALETTE, SENSORS, ReaderWindow, display_value
+from src.subscriber.client import Subscriber
 
 
-class Subscriber:
-    def __init__(self, topic, host, port, username, password, on_status, on_error, on_reading):
-        self.topic = topic
-        self.host, self.port = host, port
-        self.status, self.error, self.reading = on_status, on_error, on_reading
-        self.lock = RLock()
-        self.pending = None
-        self.online = False
-        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
-                                  client_id=f"iot-subscriber-{uuid4().hex[:12]}")
-        if username:
-            self.client.username_pw_set(username, password)
-        self.client.on_connect = self.connected
-        self.client.on_connect_fail = lambda client, userdata: self.status(
-            "reconnecting", "连接失败，正在重试")
-        self.client.on_disconnect = self.disconnected
-        self.client.on_subscribe = self.subscribed
-        self.client.on_message = self.message
+class SubscriberWindow(ReaderWindow):
+    def build_header(self, root, title):
+        # 顶栏放在外层容器，保证 self.body 纯净可供子类自由 pack。
+        header_card = tk.Frame(root, bg=PALETTE["surface"], bd=0,
+                               highlightthickness=1, highlightbackground=PALETTE["border"])
+        header_card.pack(fill="x", padx=14, pady=(12, 0))
 
-    def start(self):
-        self.status("connecting", "正在连接…")
-        self.client.connect_async(self.host, self.port)
-        self.client.loop_start()
+        heading = tk.Frame(header_card, bg=PALETTE["surface"], padx=16, pady=12)
+        heading.pack(fill="x")
 
-    def stop(self):
-        self.client.disconnect()
-        self.client.loop_stop()
+        title_box = tk.Frame(heading, bg=PALETTE["surface"])
+        title_box.pack(side="left")
+        ttk.Label(title_box, text=title, style="ObsTitle.TLabel").pack(anchor="w")
 
-    def connected(self, client, userdata, flags, reason, properties):
-        with self.lock:
-            if reason.is_failure:
-                self.status("error", f"连接失败：{reason}")
-                return
-            self.online = True
-            self.subscribe()
+        right_head = tk.Frame(heading, bg=PALETTE["surface"])
+        right_head.pack(side="right")
+        self.status = ttk.Label(right_head, text="未连接", style="ObsStatus.TLabel")
+        self.status.pack(side="left", padx=(0, 8))
+        self.button = ttk.Button(right_head, text="连接", command=self.toggle, style="ObsPrimary.TButton")
+        self.button.pack(side="left", padx=(0, 6))
+        self.settings_button = ttk.Button(right_head, text="设置", style="Obs.TButton",
+                                          command=self.open_settings)
+        self.settings_button.pack(side="left")
 
-    def disconnected(self, client, userdata, flags, reason, properties):
-        with self.lock:
-            self.online = False
-            self.pending = None
-            self.status("reconnecting", "已断开，正在重连…")
-
-    def subscribe(self):
-        rc, mid = self.client.subscribe(self.topic, qos=1)
-        self.pending = mid
-        if rc != mqtt.MQTT_ERR_SUCCESS:
-            self.status("error", f"订阅失败：{mqtt.error_string(rc)}")
-        else:
-            self.status("connecting", f"正在订阅 {self.topic}")
-
-    def switch(self, topic):
-        with self.lock:
-            if topic == self.topic:
-                return
-            old, self.topic = self.topic, topic
-            if self.online:
-                rc, _ = self.client.unsubscribe(old)
-                if rc != mqtt.MQTT_ERR_SUCCESS:
-                    self.error(f"取消订阅失败：{mqtt.error_string(rc)}")
-                self.subscribe()
-
-    def subscribed(self, client, userdata, mid, reasons, properties):
-        with self.lock:
-            if mid != self.pending:
-                return
-            if any(reason.is_failure for reason in reasons):
-                self.status("error", f"订阅被拒绝：{self.topic}")
-            else:
-                self.status("connected", f"已订阅 {self.topic}")
-
-    def message(self, client, userdata, message):
-        with self.lock:
-            if message.topic != self.topic:
-                return
-            try:
-                self.reading(parse_message(message.topic, message.payload))
-            except MessageError as exc:
-                self.error(str(exc))
-
-
-class SubscriberWindow(Window):
     def __init__(self, root):
-        super().__init__(root, "环境数据实时订阅", web_url="http://127.0.0.1:8765/subscriber")
+        super().__init__(root, "环境数据实时订阅")
         root.geometry("920x620")
 
         bar = tk.Frame(self.body, bg=PALETTE["surface"], padx=14, pady=10,
@@ -120,7 +59,7 @@ class SubscriberWindow(Window):
         hero_inner.pack(fill="x")
 
         left = tk.Frame(hero_inner, bg=PALETTE["surface"])
-        left.pack(side="left", fill="x", expand=True)
+        left.pack(side="left")
         self.hero_caption = tk.Label(left, text="最新温度读数", bg=PALETTE["surface"],
                                      fg=PALETTE["muted"], font=("Microsoft YaHei UI", 9, "bold"))
         self.hero_caption.pack(anchor="w")
@@ -138,6 +77,11 @@ class SubscriberWindow(Window):
         self.count_label = tk.Label(right, text="已接收 0 条", bg=PALETTE["surface"],
                                     fg=PALETTE["muted"], font=("Microsoft YaHei UI", 9))
         self.count_label.pack(anchor="e", pady=(6, 0))
+
+        self.samples = deque(maxlen=60)
+        self.trend = tk.Canvas(hero_inner, height=58, width=200, bg="white", highlightthickness=0)
+        self.trend.pack(side="left", fill="x", expand=True, padx=16)
+        self.trend.bind("<Configure>", self.draw_trend)
 
         table_card = tk.Frame(self.body, bg=PALETTE["surface"],
                               highlightthickness=1, highlightbackground=PALETTE["border"])
@@ -171,7 +115,28 @@ class SubscriberWindow(Window):
             self.receiver.switch(self.topic)
         self.clear()
 
+    def draw_trend(self, event=None):
+        chart = self.trend
+        chart.delete("all")
+        width = max(chart.winfo_width() - 12, 1)
+        chart.create_text(6, 8, anchor="w", fill=PALETTE["muted"],
+                          text=f"最近 {len(self.samples)} 条读数趋势" if self.samples else "等待实时数据")
+        if not self.samples:
+            return
+        low, high = min(self.samples), max(self.samples)
+        points = []
+        for i, value in enumerate(self.samples):
+            x = 6 + i * width / max(1, len(self.samples) - 1)
+            y = 37 if high == low else 52 - 30 * (value - low) / (high - low)
+            points.extend((x, y))
+        color = COLORS[self.sensor]
+        if len(self.samples) > 1:
+            chart.create_line(*points, fill=color, width=2)
+        chart.create_oval(x-3, y-3, x+3, y+3, fill=color, outline="")
+
     def clear(self):
+        self.samples.clear()
+        self.draw_trend()
         self.table.delete(*self.table.get_children())
         self.count = 0
         self.count_label.configure(text="已接收 0 条")
@@ -182,6 +147,8 @@ class SubscriberWindow(Window):
         # 切换时网络线程可能已经将上一主题的消息放入队列。
         if row.type != self.sensor:
             return
+        self.samples.append(row.value)
+        self.draw_trend()
         self.count += 1
         stamp = row.timestamp.replace("T", " ")
         self.latest.configure(text=display_value(row.as_dict()), fg=COLORS[self.sensor])
@@ -192,12 +159,3 @@ class SubscriberWindow(Window):
         if self.count > 1000:
             self.table.delete(str(self.count - 1000))
         self.count_label.configure(text=f"已接收 {self.count} 条 · 保留最近 1000 条")
-
-
-if __name__ == "__main__":
-    root = tk.Tk()
-    window = SubscriberWindow(root)
-    if '--smoke-test' in sys.argv:
-        root.withdraw()
-        root.after_idle(window.close)
-    root.mainloop()

@@ -8,10 +8,10 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| [`processing/receiver.py`](../processing/receiver.py) | 独立 MQTT client ID、订阅三个主题、解析单条读数、保存到 SQLite、连接状态与错误回调 |
-| [`processing/storage.py`](../processing/storage.py) | SQLite 建表、按「类型＋测量时间」去重、历史与最新读数查询 |
-| [`processing/forecast.py`](../processing/forecast.py) | 温度预测、真实值与预测值对齐、MAE 与有效点数 |
-| [`processing/correlation.py`](../processing/correlation.py) | 同一测量时间的温湿度配对、样本数、Pearson 相关系数 |
+| [`src/processor/processing/receiver.py`](../src/processor/processing/receiver.py) | 独立 MQTT client ID、订阅三个主题、解析单条读数、保存到 SQLite、连接状态与错误回调 |
+| [`src/processor/processing/storage.py`](../src/processor/processing/storage.py) | SQLite 建表、按「类型＋测量时间」去重、历史与最新读数查询 |
+| [`src/processor/processing/forecast.py`](../src/processor/processing/forecast.py) | 温度预测、真实值与预测值对齐、MAE 与有效点数 |
+| [`src/processor/processing/correlation.py`](../src/processor/processing/correlation.py) | 同一测量时间的温湿度配对、样本数、Pearson 相关系数 |
 | [`tests/`](../tests) | 61 项默认标准库 `unittest` 测试，另有 1 项可选的真实 Mosquitto 整合测试（默认跳过）；默认 MQTT 测试使用替身客户端，不需要实际 Broker |
 
 ## 2. 运行与测试
@@ -23,10 +23,10 @@ $python = ".\.venv\Scripts\python.exe"
 & $python -X utf8 -m unittest discover -s tests
 
 # 先启动 Mosquitto，再启动 C 的接收端；按 Ctrl+C 停止。
-& $python -X utf8 -m processing.receiver --db .\runtime\readings.db
+& $python -X utf8 -m src.processor.processing.receiver --db .\runtime\readings.db
 ```
 
-`processing.receiver` 还支持 `--host`（默认 `127.0.0.1`）、`--port`（默认 `1883`）、`--username`、`--password`。接收端只保存**实际通过 MQTT 收到的消息**，不会自己读取 `data/` 的历史文件；演示历史查询前，需要先让 A 的发布端回放数据。
+`src.processor.processing.receiver` 还支持 `--host`（默认 `127.0.0.1`）、`--port`（默认 `1883`）、`--username`、`--password`。接收端只保存**实际通过 MQTT 收到的消息**，不会自己读取 `data/` 的历史文件；演示历史查询前，需要先让 A 的发布端回放数据。
 
 另有可选的 **真实 Mosquitto 整合测试**（默认跳过；需要先启动测试用 Broker）：
 
@@ -35,7 +35,7 @@ $env:IOT_TEST_MQTT = "1"
 & $python -X utf8 -m unittest tests.test_mosquitto_integration -v
 ```
 
-该测试会调用 A 的 `publisher.py --cli --mode sample` 回放三条样例，检查 C 的 `MQTTReceiver` 实际收到、入库、去重以及重新打开 `ReadingStore` 后仍可查询。请只对测试 Broker 和测试数据库执行。
+该测试会调用 A 的 `python -m src.publisher --cli --mode sample` 回放三条样例，检查 C 的 `MQTTReceiver` 实际收到、入库、去重以及重新打开 `ReadingStore` 后仍可查询。请只对测试 Broker 和测试数据库执行。
 
 默认数据库是 `runtime/readings.db`。`ReadingStore()` 会创建可写的父目录；也可以给构造函数传入自定义数据库路径，例如 `ReadingStore(Path("D:/iot/readings.db"))`。`requirements.txt` 中的 `paho-mqtt` 需为 2.x，本项目在 2.2.0 上测试。
 
@@ -44,7 +44,7 @@ $env:IOT_TEST_MQTT = "1"
 表 `readings` 的字段是 `type`、`timestamp`、`value`，其中 `type` 只能是 `temperature`、`humidity`、`pressure`；主键是 `(type, timestamp)`，因此数据库自身也会阻止同类型同时间的重复记录。`value` 存为数字（`REAL`），时间保留为 ISO 8601 字符串。
 
 ```python
-from processing import ReadingStore
+from src.processor.processing import ReadingStore
 
 store = ReadingStore()  # 或 ReadingStore("D:/iot/readings.db")
 added = store.save("2014-02-13T06:20:00", "temperature", "3.0")  # True
@@ -80,7 +80,7 @@ history = store.query(
 | `iot/pressure` | `pressure` | hPa |
 
 ```python
-from processing import MQTTReceiver, ReadingStore
+from src.processor.processing import MQTTReceiver, ReadingStore
 
 store = ReadingStore()
 receiver = MQTTReceiver(
@@ -107,7 +107,7 @@ receiver.stop()    # 断开并停止背景线程；未启动时返回 False
 ### 5.1 温度预测
 
 ```python
-from processing import forecast_temperature
+from src.processor.processing import forecast_temperature
 
 result = forecast_temperature(
     store,
@@ -136,7 +136,7 @@ result = forecast_temperature(
 ### 5.2 温湿度关联
 
 ```python
-from processing import analyze_correlation
+from src.processor.processing import analyze_correlation
 
 result = analyze_correlation(
     store,
@@ -172,8 +172,8 @@ result = analyze_correlation(
 
 本机使用官方 Mosquitto 2.0.22 Windows x64 安装包（从 `mosquitto.org/files/binary/win64/` 下载，使用 7-Zip 解压到临时工具目录，仅监听 `127.0.0.1:1883`，匿名访问，无持久化）。实际执行：
 
-- `publisher.py --cli --mode sample` → C 的 `MQTTReceiver`：真实收到三条样例（温度 3.0 ℃、湿度 93 %RH、气压 989 hPa），写入 SQLite；重复回放后仍是三条唯一记录，重新打开 `ReadingStore` 仍可查询。**整合测试 `tests.test_mosquitto_integration` 通过。**
-- `publisher.py --cli --mode all --interval 0.005`（约 380 秒）→ 同一个 C 接收器：**收到 24,617 条、0 错误**，SQLite 为温度 8,207、湿度 8,207、气压 8,203，与源文件一致。
+- `python -m src.publisher --cli --mode sample` → C 的 `MQTTReceiver`：真实收到三条样例（温度 3.0 ℃、湿度 93 %RH、气压 989 hPa），写入 SQLite；重复回放后仍是三条唯一记录，重新打开 `ReadingStore` 仍可查询。**整合测试 `tests.test_mosquitto_integration` 通过。**
+- `python -m src.publisher --cli --mode all --interval 0.005`（约 380 秒）→ 同一个 C 接收器：**收到 24,617 条、0 错误**，SQLite 为温度 8,207、湿度 8,207、气压 8,203，与源文件一致。
 - 用真实 Tk 窗口启动 B 的 `SubscriberWindow` 和 `ProcessorWindow`，连接同一个 Broker：订阅端切换温度／湿度／气压后只显示当前主题；处理端收到三类读数；历史图显示三类点数 8,207／8,207／8,203；预测图显示 989 个有效点、MAE 2.315 ℃、缺少参考值 10 点；关联图显示 999 对、r = -0.6609。单条样例的预测显示「有效比较点不足」、关联显示「有效配对样本不足」；无效日期显示格式提示。
 - **已知限制：** 使用 `--interval 0` 全速回放全部 24,617 条时，本次 C 接收器只收到 1,472 条；改用 `--interval 0.005` 后可完整收到。默认间隔 0.5 秒可正常完整接收。高速回放时可能丢消息，未把全速回放列为通过项；正式演示应使用默认间隔或经验证的速度。
 

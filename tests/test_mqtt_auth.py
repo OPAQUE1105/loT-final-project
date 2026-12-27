@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from tests.helpers import temporary_directory
-from mqtt_auth import local_account
+from src.shared.mqtt_auth import account_path, local_account
 
 
 class LocalAccountTests(unittest.TestCase):
@@ -11,9 +11,24 @@ class LocalAccountTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "accounts.json"
         self.path.write_text('{"publisher":"write","reader":"read"}')
-        override = patch("mqtt_auth.ACCOUNTS", self.path)
+        override = patch("src.shared.mqtt_auth.ACCOUNTS", self.path)
         override.start()
         self.addCleanup(override.stop)
+
+    def test_packaged_dist_only_uses_project_parent(self):
+        project = self.path.parent
+        dist = project / "dist"
+        relative = Path("runtime/broker/accounts.json")
+        self.assertEqual(account_path(dist, True), dist / relative)
+        (project / "compose.yaml").touch()
+        (project / "src/broker").mkdir(parents=True)
+        (project / "src/broker/deploy.py").touch()
+        self.assertEqual(account_path(dist, True), project / relative)
+        self.assertEqual(account_path(dist, False), dist / relative)
+        self.assertEqual(account_path(project / "other", True), project / "other" / relative)
+        (dist / relative).parent.mkdir(parents=True)
+        (dist / relative).touch()
+        self.assertEqual(account_path(dist, True), dist / relative)
 
     def test_local_role_and_missing_password(self):
         self.assertEqual(local_account("127.0.0.1", 1883, "", "", "publisher"), ("publisher", "write"))

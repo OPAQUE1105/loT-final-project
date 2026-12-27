@@ -6,16 +6,16 @@ from unittest.mock import Mock, patch
 
 from matplotlib.figure import Figure
 
-from processing import ReadingStore
-from processor import date_range, query
-from subscriber import Subscriber
+from src.processor.processing import ReadingStore
+from src.processor.ui import date_range, query
+from src.subscriber.client import Subscriber
 from tests.helpers import temporary_directory
-from ui.charts import render
+from src.processor.charts import render
 
 
 class SubscriptionTests(unittest.TestCase):
     def setUp(self):
-        factory = patch("subscriber.mqtt.Client")
+        factory = patch("src.subscriber.client.mqtt.Client")
         client = factory.start().return_value
         self.addCleanup(factory.stop)
         client.subscribe.side_effect = [(0, 1), (0, 2), (0, 3)]
@@ -23,6 +23,17 @@ class SubscriptionTests(unittest.TestCase):
         self.sub = Subscriber("iot/temperature", "localhost", 1883, "", "", Mock(), Mock(), Mock())
         self.ok = SimpleNamespace(is_failure=False)
         self.sub.connected(client, None, None, self.ok, None)
+
+    def test_auth_failure_survives_disconnect(self):
+        client = self.sub.client
+        for code in (134, 135):
+            self.sub.status.reset_mock()
+            self.sub.connected(client, None, None, SimpleNamespace(is_failure=True, value=code), None)
+            self.sub.disconnected(client, None, None, None, None)
+            self.sub.status.assert_called_once()
+            self.assertEqual(self.sub.status.call_args.args[0], "error")
+            self.assertTrue(self.sub.auth_failed)
+            self.assertFalse(self.sub.online)
 
     def test_switch_and_reconnect(self):
         sub = self.sub
@@ -83,6 +94,24 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(len(self.ax.lines), 2)
         self.assertIn("负相关", self.draw("correlation"))
         self.assertEqual(len(self.ax.collections[0].get_offsets()), 2)
+
+    def test_mqtt_readings_drive_backtest_and_next_hour(self):
+        from src.processor.processing import MQTTReceiver
+        receiver = MQTTReceiver(self.db)
+        args = self.db, "forecast", "temperature", "2026-11-01", "2026-11-02"
+        self.assertIsNone(query(*args)["forward"])
+        for hour, value in enumerate((17, 19, 24)):
+            message = SimpleNamespace(topic="iot/temperature",
+                                      payload=f'{{"2026-11-01T{hour:02d}:00:00":"{value}"}}')
+            receiver._on_message(None, None, message)
+        result = query(*args)
+        self.assertEqual(result["valid_points"], 2)
+        self.assertEqual(result["forward"]["timestamp"], "2026-11-01T03:00:00")
+        self.assertEqual(result["forward"]["predicted"], 24)
+        self.assertEqual(self.db.count(), 3)
+        render(self.ax, "forecast", "temperature", result)
+        self.assertEqual(list(self.ax.lines[0].get_ydata()), [19, 24])
+        self.assertEqual(list(self.ax.lines[1].get_ydata()), [17, 19])
 
     def test_empty_and_insufficient(self):
         self.assertIn("暂无数据", self.draw("history"))

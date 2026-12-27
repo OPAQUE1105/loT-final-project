@@ -3,8 +3,19 @@ import json
 from pathlib import Path
 import sys
 
-ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
-ACCOUNTS = ROOT / "runtime" / "broker" / "accounts.json"
+def account_path(directory, frozen):
+    relative = Path("runtime/broker/accounts.json")
+    direct = directory / relative
+    if frozen and directory.name.lower() == "dist" and not direct.exists():
+        project = directory.parent
+        if (project / "compose.yaml").is_file() and (project / "src/broker/deploy.py").is_file():
+            return project / relative
+    return direct
+
+
+FROZEN = getattr(sys, "frozen", False)
+ROOT = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parents[2]
+ACCOUNTS = account_path(ROOT, FROZEN)
 
 
 def local_account(host, port, username, password, role):

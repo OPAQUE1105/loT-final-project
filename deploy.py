@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 
-from broker.deploy import lan_address
+from src.broker.deploy import lan_address
 
 ROOT = Path(__file__).resolve().parent
 
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lan-ip", type=lan_address, help="Also listen on this host IPv4 address")
-    parser.add_argument("--start", action="store_true", help="Open Web UI and processor")
+    parser.add_argument("--start", action="store_true", help="Start all three desktop applications")
     args = parser.parse_args()
     if sys.version_info < (3, 10):
         parser.error("Python 3.10+ required")
@@ -28,24 +28,30 @@ def main():
     if not python.is_file():
         run(sys.executable, "-m", "venv", env)
     run(python, "-m", "pip", "install", "-r", "requirements.txt")
-    run(python, "-c", "import tkinter, web_server, processor")
-    run(python, "broker/deploy.py", *([args.lan_ip] if args.lan_ip else []))
+    run(python, "-c", "import src.publisher.ui, src.subscriber.ui, src.processor.ui, src.shared.mqtt_check")
+    run(python, "src/broker/deploy.py", *([args.lan_ip] if args.lan_ip else []))
     run(python, "-c", "from deploy import verify_broker; verify_broker()")
-    print(f"Web: {python} web_server.py --open")
-    print(f"Processor: {python} processor.py --connect")
+    apps = [("-m", "src.publisher",), ("-m", "src.subscriber",), ("-m", "src.processor", "--connect")]
+    for args_for_app in apps:
+        print(subprocess.list2cmdline([str(python), *args_for_app]))
     if args.start:
-        with subprocess.Popen([python, "web_server.py", "--open"], cwd=ROOT) as web:
-            try:
-                run(python, "processor.py", "--connect")
-                web.wait()
-            finally:
-                if web.poll() is None:
-                    web.terminate()
+        processes = []
+        try:
+            for app in apps:
+                processes.append(subprocess.Popen([python, *app], cwd=ROOT))
+            codes = [process.wait() for process in processes]
+            if any(codes):
+                sys.exit(f"Desktop application exit codes: {codes}")
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait()
 
 
 def verify_broker():
-    from mqtt_auth import local_account
-    from web_server import check_subscriber_connection
+    from src.shared.mqtt_auth import local_account
+    from src.shared.mqtt_check import check_subscriber_connection
 
     for role in ("reader", "publisher"):
         user, password = local_account("127.0.0.1", 1883, "", "", role)
